@@ -13,6 +13,7 @@ Aplikacja do zadań i notatek z kalendarzem. Działa na Windows i Androidzie jak
   - widzisz swoje wydarzenia obok zadań;
   - zadania z terminem trafiają do osobnego kalendarza **„Zadania”** z przypomnieniem, więc telefon powiadomi Cię przez aplikację Kalendarz Google, nawet gdy ta apka jest zamknięta.
 - **Synchronizacja** między komputerem a telefonem przez ukryty folder aplikacji na Twoim Dysku Google (nie widać go wśród Twoich plików).
+- **Powiadomienia push i stałe logowanie** przez własny darmowy serwer Cloudflare – opis na końcu.
 - **Udostępnianie na Androidzie:** w dowolnej aplikacji wybierz „Udostępnij” → **Zadania**, a strona lub tekst zostanie nowym zadaniem (link trafia do notatki). Działa w zainstalowanej aplikacji.
 - **Offline:** wszystko działa bez internetu i synchronizuje się po powrocie sieci.
 - **Przeciąganie** zadań w kalendarzu (na komputerze), a kliknięcie w pustą godzinę tworzy zadanie na tę godzinę.
@@ -98,3 +99,40 @@ sw.js                 – praca offline, kliknięcia w powiadomienia
 manifest.webmanifest  – instalacja jako aplikacja
 icons/                – ikony
 ```
+
+---
+
+## Serwer: stałe logowanie i powiadomienia push (Cloudflare)
+
+Serwer (plik `server/worker.js`) robi dwie rzeczy:
+1. **Logowanie na stałe:** logujesz się do Google raz, a serwer (który zna tajny klucz klienta) wydaje aplikacji nowe tokeny bez okienek.
+2. **Powiadomienia push:** aplikacja wysyła na serwer listę nadchodzących przypomnień, a serwer co minutę sprawdza, czy któreś już przypada, i wysyła powiadomienie na każde urządzenie z włączonym pushem – także gdy aplikacja jest zamknięta.
+
+Na serwerze są tylko: token Google, adresy urządzeń do powiadomień i lista przypomnień (tytuł + godzina). Zadania i notatki zostają na Twoich urządzeniach i Dysku Google. Darmowy plan Cloudflare wystarcza z dużym zapasem.
+
+### Wdrożenie (ok. 15 min, jednorazowo)
+
+**A. Nowy tajny klucz klienta w Google Cloud** (starego nie da się już podejrzeć)
+1. console.cloud.google.com → projekt **My Project JFToDo** → **Platforma uwierzytelniania Google → Klienty** → **Zadania PWA**.
+2. Kliknij **Dodaj tajny klucz** (Add secret) i skopiuj go – zaraz wkleisz go w Cloudflare.
+
+**B. Worker w Cloudflare**
+1. dash.cloudflare.com → **Workers & Pages** → **Create** → **Start with Hello World!** → nazwa **zadania** → **Deploy**.
+2. **Edit code** → usuń całą zawartość → wklej kod z pliku `server/worker.js` (na GitHubie otwórz plik i kliknij **Copy raw file**) → **Deploy**.
+3. W menu bocznym **Storage & Databases → D1 SQL Database → Create** → nazwa **zadania** → **Create**.
+4. Wróć do workera **zadania** → **Bindings** → **Add binding** → **D1 database** → nazwa zmiennej **DB** → baza **zadania** → **Add binding**.
+5. **Settings → Variables and Secrets → Add** → typ **Secret**, nazwa **GOOGLE_CLIENT_SECRET**, wartość: klucz z punktu A → **Deploy**.
+6. **Settings → Trigger Events → Add → Cron Triggers** → **Every minute** (`* * * * *`) → **Add**.
+7. Skopiuj adres workera (np. `https://zadania.twoja-nazwa.workers.dev`) i otwórz go w przeglądarce. Powinno pokazać `"ok":true` i `"secret":true`.
+
+**C. W aplikacji**
+1. **Ustawienia → Serwer** → wklej adres workera.
+2. Kliknij **Zaloguj do Google na stałe** i zaakceptuj zgody (dojdzie zgoda na adres e-mail – serwer sprawdza, że to Ty).
+3. Na telefonie (w zainstalowanej aplikacji) zaznacz **Powiadomienia push na tym urządzeniu** i kliknij **Wyślij powiadomienie testowe**.
+4. Jeśli nie chcesz dostawać przypomnień podwójnie, odznacz **Przypomnienia także z Kalendarza Google**.
+
+**D. Opublikuj aplikację w Google (żeby logowanie nie wygasało co 7 dni)**
+W trybie „Testowanie” Google unieważnia stały dostęp po 7 dniach. Żeby tego uniknąć:
+1. **Platforma uwierzytelniania Google → Elementy marki**: strona główna `https://filmowybb-create.github.io/ToDo/`, polityka prywatności `https://filmowybb-create.github.io/ToDo/privacy.html` → **Zapisz**.
+2. **Odbiorcy → Opublikuj aplikację** → potwierdź. Weryfikacja przez Google nie jest potrzebna – przy logowaniu nadal zobaczysz ekran „aplikacja niezweryfikowana” (Kontynuuj).
+3. Po publikacji zaloguj się w aplikacji jeszcze raz (Ustawienia → Rozłącz → Połącz).

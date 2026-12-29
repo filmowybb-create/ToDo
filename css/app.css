@@ -281,3 +281,4 @@ textarea.inp { resize: vertical; min-height: 120px; line-height: 1.5; }
   .cal-toolbar .btn { padding: 6px 9px; }
 }
 @media (max-width: 420px) { .notes-grid { grid-template-columns: 1fr; } }
+.btn:disabled { opacity: .5; cursor: default; }

@@ -7,9 +7,36 @@ const G = (() => {
   const TASK_CAL_NAME = 'Zadania';
   const TZ = Intl.DateTimeFormat().resolvedOptions().timeZone || 'Europe/Warsaw';
 
-  let tokenClient = null, gisLoaded = null, pending = null;
-  let token = null;
+  let tokenClient = null, codeClient = null, gisLoaded = null, pending = null;
+  let token = null, sessionId = localStorage.getItem('zadania-session') || '';
   try { token = JSON.parse(localStorage.getItem('zadania-token') || 'null'); } catch (_) { }
+
+  /* ---------- Serwer (Cloudflare Worker): logowanie na stałe i powiadomienia push ---------- */
+  const server = () => (Store.settings.serverUrl || '').trim().replace(/\/+$/, '');
+  const hasSession = () => !!(server() && sessionId);
+  function setSession(id) { sessionId = id || ''; if (sessionId) localStorage.setItem('zadania-session', sessionId); else localStorage.removeItem('zadania-session'); }
+  function setToken(access, expiresIn) {
+    token = { access, exp: Date.now() + (expiresIn - 60) * 1000 };
+    localStorage.setItem('zadania-token', JSON.stringify(token));
+  }
+  async function serverCall(path, body, method = 'POST') {
+    if (!server()) throw new Error('Brak adresu serwera w ustawieniach');
+    let r;
+    try { r = await fetch(server() + path, { method, headers: { 'Content-Type': 'application/json' }, body: body ? JSON.stringify(body) : undefined }); }
+    catch (_) { const e = new Error('Serwer jest nieosiągalny (brak internetu?)'); e.offline = true; throw e; }
+    const data = await r.json().catch(() => ({}));
+    if (!r.ok) { const e = new Error(data.error || ('Serwer: ' + r.status)); e.status = r.status; e.data = data; throw e; }
+    return data;
+  }
+  let refreshing = null;
+  function refreshViaServer() {
+    if (refreshing) return refreshing;
+    refreshing = serverCall('/auth/refresh', { session: sessionId })
+      .then(d => { setToken(d.access_token, d.expires_in); if (d.email && Store.settings.googleEmail !== d.email) Store.setSettings({ googleEmail: d.email }); return token.access; })
+      .catch(e => { if (e.status === 401) { setSession(''); throw new NeedAuth(); } throw e; })
+      .finally(() => { refreshing = null; });
+    return refreshing;
+  }
 
   class NeedAuth extends Error { constructor() { super('Wymagane ponowne połączenie z Google'); this.needAuth = true; } }
 
@@ -42,20 +69,46 @@ const G = (() => {
       error_callback: err => { const p = pending; pending = null; p && p.rej(new Error(err.message || err.type || 'Logowanie przerwane')); },
     });
     tokenClient._id = id;
+    codeClient = google.accounts.oauth2.initCodeClient({
+      client_id: id, scope: SCOPES + ' openid email', ux_mode: 'popup',
+      ...(Store.settings.googleEmail ? { login_hint: Store.settings.googleEmail } : {}),
+      callback: async resp => {
+        const p = pending; pending = null;
+        if (!p) return;
+        if (resp.error) return p.rej(new Error(resp.error_description || resp.error));
+        try {
+          const d = await serverCall('/auth/code', { code: resp.code });
+          setSession(d.session); setToken(d.access_token, d.expires_in);
+          if (d.email) Store.setSettings({ googleEmail: d.email });
+          p.res(token.access);
+        } catch (e) {
+          if (e.data && e.data.error === 'no_refresh') {
+            // Google nie wydał trwałego dostępu, bo zgoda już istniała – cofamy ją, następna próba poprosi o nową
+            try { google.accounts.oauth2.revoke(e.data.access_token, () => { }); } catch (_) { }
+            if (token) try { google.accounts.oauth2.revoke(token.access, () => { }); } catch (_) { }
+            const err = new Error('Google musi jeszcze raz zapytać o zgodę. Kliknij „Połącz” ponownie.'); err.retry = true;
+            return p.rej(err);
+          }
+          p.rej(e);
+        }
+      },
+      error_callback: err => { const p = pending; pending = null; p && p.rej(new Error(err.message || err.type || 'Logowanie przerwane')); },
+    });
   }
 
   const hasValidToken = () => !!(token && token.exp > Date.now());
 
-  /** Zwraca token. Bez interactive nie otwiera okna – rzuca NeedAuth. */
   /** Ile ms zostało do wygaśnięcia tokenu (0, jeśli brak). */
   const expiresIn = () => (token ? Math.max(0, token.exp - Date.now()) : 0);
 
   /** Zwraca token. Bez interactive nie otwiera okna – rzuca NeedAuth. force – odnawia przed czasem. */
   async function getToken(interactive = false, force = false) {
     if (!force && hasValidToken()) return token.access;
+    if (hasSession()) return refreshViaServer();
     if (!interactive) throw new NeedAuth();
     await init();
     if (pending) pending.rej(new Error('Przerwane przez nowe logowanie'));
+    if (server()) return new Promise((res, rej) => { pending = { res, rej }; codeClient.requestCode(); });
     return new Promise((res, rej) => {
       pending = { res, rej };
       const opts = { prompt: Store.settings.googleOn ? '' : 'consent' };
@@ -64,7 +117,17 @@ const G = (() => {
     });
   }
 
+  /** Logowanie przez serwer (na stałe) – wymaga kliknięcia, otwiera okno Google. */
+  async function loginServer() {
+    await init();
+    if (pending) pending.rej(new Error('Przerwane przez nowe logowanie'));
+    return new Promise((res, rej) => { pending = { res, rej }; codeClient.requestCode(); });
+  }
+  const canAuth = () => hasValidToken() || hasSession();
+
   function signOut() {
+    if (sessionId && server()) serverCall('/auth/logout', { session: sessionId }).catch(() => { });
+    setSession('');
     if (token && self.google && google.accounts) { try { google.accounts.oauth2.revoke(token.access, () => { }); } catch (_) { } }
     token = null; localStorage.removeItem('zadania-token');
   }
@@ -72,7 +135,11 @@ const G = (() => {
   async function api(url, opts = {}) {
     const t = await getToken(false);
     const r = await fetch(url, { ...opts, headers: { Authorization: 'Bearer ' + t, ...(opts.body && typeof opts.body === 'string' && !opts.raw ? { 'Content-Type': 'application/json' } : {}), ...(opts.headers || {}) } });
-    if (r.status === 401) { token = null; localStorage.removeItem('zadania-token'); throw new NeedAuth(); }
+    if (r.status === 401) {
+      token = null; localStorage.removeItem('zadania-token');
+      if (hasSession() && !opts._retried) { await refreshViaServer(); return api(url, { ...opts, _retried: true }); }
+      throw new NeedAuth();
+    }
     if (!r.ok && !(opts.okStatus || []).includes(r.status)) {
       let msg = r.status + '';
       try { const j = await r.json(); msg = (j.error && j.error.message) || msg; } catch (_) { }
@@ -209,7 +276,7 @@ const G = (() => {
       ev.start = { date: it.due };
       ev.end = { date: U.addDays(it.due, 1) };
     }
-    if (it.reminder != null && it.reminder >= 0 && !it.done) ev.reminders.overrides.push({ method: 'popup', minutes: it.reminder });
+    if (S.calReminders !== false && it.reminder != null && it.reminder >= 0 && !it.done) ev.reminders.overrides.push({ method: 'popup', minutes: it.reminder });
     return ev;
   }
   const hashOf = ev => JSON.stringify([ev.summary, ev.description, ev.start, ev.end, ev.reminders]);
@@ -246,5 +313,5 @@ const G = (() => {
   /** Wczytuje bibliotekę logowania z wyprzedzeniem, żeby okno logowania nie zostało zablokowane. */
   const preload = () => (Store.settings.clientId ? init().catch(() => { }) : Promise.resolve());
 
-  return { preload, getToken, hasValidToken, expiresIn, signOut, syncData, listCalendars, listEvents, pushTasks, ensureTaskCalendar, NeedAuth, TZ };
+  return { preload, getToken, hasValidToken, expiresIn, canAuth, hasSession, loginServer, serverCall, server, get session() { return sessionId; }, signOut, syncData, listCalendars, listEvents, pushTasks, ensureTaskCalendar, NeedAuth, TZ };
 })();

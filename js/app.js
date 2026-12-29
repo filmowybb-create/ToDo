@@ -430,7 +430,7 @@ ui.evIndex = [];
 /** Zwraca wydarzenia Google z pamięci podręcznej i w tle pobiera brakujące. */
 function eventsFor(from, to) {
   const S = Store.settings;
-  if (!S.googleOn || !G.hasValidToken()) { ui.evIndex = []; return []; }
+  if (!S.googleOn || !G.canAuth()) { ui.evIndex = []; return []; }
   const key = from + '|' + to;
   const fresh = ui.ev.key === key && Date.now() - ui.ev.at < 5 * 60000;
   if (!fresh && !ui.ev.loading) {
@@ -864,8 +864,13 @@ function openSettings() {
       <div class="field"><span class="flabel">Kolor motywu</span>
         <div class="swatches" id="sAccent" role="radiogroup" aria-label="Kolor motywu">${ACCENTS.map(([c, n]) => `<button class="swatch ${c === (S.accent || '#2563eb') ? 'on' : ''}" style="--c:${c}" data-c="${c}" title="${n}" aria-label="${n}" role="radio" aria-checked="${c === (S.accent || '#2563eb')}">${ic('check')}</button>`).join('')}</div></div>
     </div>
-    <div class="set-sec"><h3>Powiadomienia z aplikacji</h3>
-      <p>Działają, gdy aplikacja jest otwarta lub działa w tle. Przypomnienia, które przyjdą zawsze, nawet przy wyłączonej aplikacji, daje Kalendarz Google (sekcja wyżej).</p>
+    <div class="set-sec"><h3>Serwer: stałe logowanie i powiadomienia push</h3>
+      <p>Z serwerem logujesz się do Google tylko raz, a telefon dostaje powiadomienia także przy zamkniętej aplikacji.</p>
+      <div class="field"><label for="sServer">Adres serwera</label><input class="inp" id="sServer" placeholder="https://zadania.twoja-nazwa.workers.dev" value="${esc(S.serverUrl)}" inputmode="url" autocomplete="off"></div>
+      <div id="srvBox"></div>
+    </div>
+    <div class="set-sec"><h3>Powiadomienia przy otwartej aplikacji</h3>
+      <p>Działają tylko, gdy aplikacja jest otwarta lub była niedawno używana. Na urządzeniu z włączonymi powiadomieniami push są niepotrzebne i nie dublują się.</p>
       <label class="inline-check"><input type="checkbox" id="sNotif" ${S.notifications ? 'checked' : ''}> Pokazuj powiadomienia systemowe</label>
     </div>
     <div class="set-sec"><h3>Kopia zapasowa</h3>
@@ -889,7 +894,7 @@ function openSettings() {
         } catch (err) { toast('Nie udało się połączyć: ' + err.message, null, null, 6000); }
       });
       on('#sSync', 'click', () => syncNow(true));
-      on('#sDisc', 'click', () => { G.signOut(); Store.setSettings({ googleOn: false, googleEmail: '' }); ui.sync.status = 'off'; ui.ev = { key: '', at: 0, list: [], loading: false }; close(); render(); toast('Rozłączono z Google. Dane zostały na urządzeniu.'); });
+      on('#sDisc', 'click', () => { if (pushOnHere()) disablePush().catch(() => { }); G.signOut(); Store.setSettings({ googleOn: false, googleEmail: '' }); ui.sync.status = 'off'; ui.ev = { key: '', at: 0, list: [], loading: false }; close(); render(); toast('Rozłączono z Google. Dane zostały na urządzeniu.'); });
       on('#sPush', 'change', e => { Store.setSettings({ pushToCalendar: e.target.checked }); scheduleSync(); });
       on('#sRmDone', 'change', e => { Store.setSettings({ removeDoneFromCalendar: e.target.checked }); scheduleSync(); });
       on('#sDur', 'change', e => Store.setSettings({ defaultDuration: +e.target.value }));
@@ -909,6 +914,53 @@ function openSettings() {
         }
         Store.setSettings({ notifications: e.target.checked });
       });
+      const box = q('#srvBox');
+      const drawServer = async () => {
+        const S2 = Store.settings;
+        if (!S2.serverUrl) { box.innerHTML = '<p class="hint">Wklej adres serwera z instrukcji wdrożenia (kończy się na .workers.dev).</p>'; return; }
+        box.innerHTML = '<p class="hint">Sprawdzam serwer…</p>';
+        let health;
+        try { health = await G.serverCall('/health', null, 'GET'); }
+        catch (e) { box.innerHTML = `<p class="hint" style="color:var(--danger)">Serwer nie odpowiada: ${esc(e.message)}</p>`; return; }
+        if (!health.secret) { box.innerHTML = '<p class="hint" style="color:var(--danger)">Serwer działa, ale brakuje sekretu GOOGLE_CLIENT_SECRET (krok z instrukcji).</p>'; return; }
+        if (!G.hasSession()) {
+          box.innerHTML = `<p class="hint">Serwer działa ✓</p><button class="btn primary" id="sLoginSrv">${ic('google', 'fill')}Zaloguj do Google na stałe</button>`;
+          q('#sLoginSrv').onclick = async () => {
+            try {
+              await G.loginServer();
+              Store.setSettings({ googleOn: true });
+              toast('Zalogowano na stałe – synchronizuję…');
+              await syncNow(false); drawServer();
+            } catch (e) { toast(e.message, null, null, 7000); }
+          };
+          return;
+        }
+        const on = pushOnHere() && 'Notification' in self && Notification.permission === 'granted';
+        box.innerHTML = `<p class="hint">Serwer działa ✓ · zalogowano na stałe${S2.googleEmail ? ' jako <b>' + esc(S2.googleEmail) + '</b>' : ''} · urządzeń z powiadomieniami: ${health.devices}</p>
+          <label class="inline-check"><input type="checkbox" id="sPushDev" ${on ? 'checked' : ''}> Powiadomienia push na tym urządzeniu</label>
+          <label class="inline-check" style="margin-top:6px"><input type="checkbox" id="sCalRem" ${S2.calReminders !== false ? 'checked' : ''}> Przypomnienia także z Kalendarza Google (odznacz, żeby nie dostawać ich podwójnie)</label>
+          <div style="display:flex;gap:8px;margin-top:10px;flex-wrap:wrap"><button class="btn" id="sPushTest" ${on ? '' : 'disabled'}>${ic('bell')}Wyślij powiadomienie testowe</button></div>`;
+        q('#sPushDev').onchange = async e => {
+          e.target.disabled = true;
+          try {
+            if (e.target.checked) { await enablePush(); toast('Powiadomienia push włączone na tym urządzeniu'); }
+            else { await disablePush(); toast('Powiadomienia push wyłączone na tym urządzeniu'); }
+          } catch (err) { e.target.checked = false; localStorage.removeItem('zadania-push'); toast(err.message, null, null, 7000); }
+          drawServer();
+        };
+        q('#sCalRem').onchange = e => { Store.setSettings({ calReminders: e.target.checked }); scheduleSync(); };
+        q('#sPushTest').onclick = async () => {
+          try { const r = await G.serverCall('/push/test', { session: G.session }); toast(r.devices ? `Wysłano na urządzenia: ${r.devices}. Powinno przyjść w kilka sekund.` : 'Brak urządzeń z włączonymi powiadomieniami'); }
+          catch (e) { toast(e.message, null, null, 6000); }
+        };
+      };
+      on('#sServer', 'change', e => {
+        let v = e.target.value.trim().replace(/\/+$/, '');
+        if (v && !/^https?:\/\//.test(v)) v = 'https://' + v;
+        e.target.value = v;
+        Store.setSettings({ serverUrl: v }); drawServer();
+      });
+      drawServer();
       on('#sExport', 'click', () => {
         const blob = new Blob([JSON.stringify(Store.exportData(), null, 2)], { type: 'application/json' });
         const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = `zadania-${U.todayStr()}.json`; a.click();
@@ -962,15 +1014,16 @@ function syncNow(interactive) {
     if (!navigator.onLine) { setSync('offline'); return; }
     try {
       if (interactive) await G.getToken(true);
-      else if (!G.hasValidToken()) throw new G.NeedAuth();
+      else await G.getToken(false);
       setSync('busy');
       await G.syncData();
       await G.pushTasks();
       ui.ev.at = 0;
       setSync('ok');
       render();
+      uploadReminders();
     } catch (e) {
-      if (e.needAuth) setSync('auth'); else { console.error(e); setSync('err', e.message); if (interactive) toast(e.message, null, null, 6000); }
+      if (e.needAuth) setSync('auth'); else if (e.offline) setSync('offline'); else { console.error(e); setSync('err', e.message); if (interactive) toast(e.message, null, null, 6000); }
     }
   })().finally(() => { syncPromise = null; });
   return syncPromise;
@@ -980,7 +1033,7 @@ function syncNow(interactive) {
 let reauthBusy = false, lastReauth = 0;
 function autoReauth(e) {
   const S = Store.settings;
-  if (!S.googleOn || !navigator.onLine || reauthBusy) return;
+  if (!S.googleOn || !navigator.onLine || reauthBusy || G.hasSession()) return;
   if (e.target && e.target.closest && e.target.closest('#reauth, #syncStatus, #sConnect, #sDisc')) return;
   if (G.expiresIn() > 5 * 60000 || Date.now() - lastReauth < 60000) return;
   reauthBusy = true; lastReauth = Date.now();
@@ -993,7 +1046,67 @@ function autoReauth(e) {
 document.addEventListener('click', autoReauth, true);
 document.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key.length === 1) autoReauth(e); }, true);
 
-const scheduleSync = U.debounce(() => { if (Store.settings.googleOn && G.hasValidToken()) syncNow(false); }, 3000);
+const scheduleSync = U.debounce(() => { if (Store.settings.googleOn && G.canAuth()) syncNow(false); }, 3000);
+
+/* =================================================================
+   SERWER: HARMONOGRAM PRZYPOMNIEŃ I POWIADOMIENIA PUSH
+   ================================================================= */
+const pushOnHere = () => localStorage.getItem('zadania-push') === '1';
+/** Wysyła na serwer listę nadchodzących przypomnień (tylko gdy się zmieniła). */
+async function uploadReminders(force) {
+  if (!G.hasSession() || !navigator.onLine) return;
+  const now = Date.now(), list = [];
+  for (const it of tasks()) {
+    if (it.done || it.reminder == null || !it.due) continue;
+    const at = U.startOf(it).getTime() - it.reminder * 60000;
+    if (at < now - 30 * 60000 || at > now + 60 * 86400000) continue;
+    const day = U.cap(U.fmtDate(it.due, { full: true, weekday: true }));
+    const body = (it.time ? `${it.time}${it.duration ? ' · ' + U.fmtDur(it.duration) : ''} – ${day}` : `${day} (cały dzień)`);
+    list.push({ k: it.id + '@' + at, at, title: it.title || '(bez tytułu)', body, item: it.id });
+  }
+  list.sort((a, b) => a.at - b.at);
+  const sig = JSON.stringify(list);
+  if (!force && localStorage.getItem('zadania-rem-sig') === sig) return;
+  try {
+    await G.serverCall('/reminders', { session: G.session, reminders: list }, 'PUT');
+    localStorage.setItem('zadania-rem-sig', sig);
+  } catch (e) { console.warn('Nie wysłano przypomnień na serwer', e); }
+}
+const scheduleUpload = U.debounce(() => uploadReminders(), 4000);
+
+function b64ToU8(s) { s = s.replace(/-/g, '+').replace(/_/g, '/'); const raw = atob(s + '==='.slice((s.length + 3) % 4)); return Uint8Array.from(raw, c => c.charCodeAt(0)); }
+const deviceLabel = () => /Android/i.test(navigator.userAgent) ? 'Android' : /Windows/i.test(navigator.userAgent) ? 'Windows' : /iPhone|iPad/i.test(navigator.userAgent) ? 'iOS' : 'Inne';
+async function enablePush() {
+  if (!('serviceWorker' in navigator) || !('PushManager' in self)) throw new Error('Ta przeglądarka nie obsługuje powiadomień push. Na telefonie zainstaluj aplikację z Chrome.');
+  if (!G.hasSession()) throw new Error('Najpierw zaloguj się do Google przez serwer');
+  const perm = await Notification.requestPermission();
+  if (perm !== 'granted') throw new Error('Brak zgody na powiadomienia – włącz je w ustawieniach telefonu dla aplikacji Zadania');
+  const reg = await navigator.serviceWorker.ready;
+  const { key } = await G.serverCall('/push/key', null, 'GET');
+  let sub = await reg.pushManager.getSubscription();
+  if (sub) {
+    const cur = sub.options && sub.options.applicationServerKey ? new Uint8Array(sub.options.applicationServerKey) : null;
+    const want = b64ToU8(key);
+    if (!cur || cur.length !== want.length || cur.some((v, i) => v !== want[i])) { await sub.unsubscribe(); sub = null; }
+  }
+  if (!sub) sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64ToU8(key) });
+  await G.serverCall('/push/subscribe', { session: G.session, subscription: sub.toJSON(), label: deviceLabel() });
+  localStorage.setItem('zadania-push', '1');
+  uploadReminders(true);
+}
+async function disablePush() {
+  localStorage.removeItem('zadania-push');
+  if (!('serviceWorker' in navigator)) return;
+  const reg = await navigator.serviceWorker.ready;
+  const sub = await reg.pushManager.getSubscription();
+  if (sub) { await G.serverCall('/push/unsubscribe', { endpoint: sub.endpoint }).catch(() => { }); await sub.unsubscribe().catch(() => { }); }
+}
+/** Przy starcie: potwierdza subskrypcję na serwerze (np. po zmianie adresu przez przeglądarkę). */
+async function refreshPush() {
+  if (!pushOnHere() || !G.hasSession()) return;
+  if ('Notification' in self && Notification.permission !== 'granted') { localStorage.removeItem('zadania-push'); return; }
+  try { await enablePush(); } catch (e) { console.warn('Odświeżenie subskrypcji push', e); }
+}
 
 /* =================================================================
    PRZYPOMNIENIA W APLIKACJI
@@ -1010,7 +1123,7 @@ function checkReminders() {
       L.notified[key] = now; changed = true;
       const when = it.time ? `${U.fmtDate(it.due)}, ${it.time}` : U.fmtDate(it.due);
       toast(`🔔 ${it.title} – ${when}`, 'Otwórz', () => openDetail(it.id), 10000);
-      if (Store.settings.notifications && 'Notification' in self && Notification.permission === 'granted') {
+      if (Store.settings.notifications && !pushOnHere() && 'Notification' in self && Notification.permission === 'granted') {
         const opts = { body: when + (it.duration ? ' · ' + U.fmtDur(it.duration) : ''), tag: key, icon: 'icons/icon-192.png', badge: 'icons/icon-192.png', data: { id: it.id } };
         if (navigator.serviceWorker && navigator.serviceWorker.controller) navigator.serviceWorker.ready.then(r => r.showNotification(it.title, opts));
         else try { new Notification(it.title, opts); } catch (_) { }
@@ -1212,12 +1325,13 @@ async function start() {
     if (kind === 'items' || kind === 'lists' || kind === 'merge') render();
     if (kind === 'merge' && ui.sel) renderDetail();
     if (kind === 'items' || kind === 'lists') scheduleSync();
+    if (kind === 'items' || kind === 'merge') scheduleUpload();
   });
   render();
   handleShare();
   const m = location.hash.match(/item=([0-9a-v]+)/);
   if (m && Store.get(m[1])) { openDetail(m[1]); history.replaceState(null, '', location.pathname); }
-  if (Store.settings.googleOn) { G.preload(); syncNow(false); }
+  if (Store.settings.googleOn) { G.preload(); syncNow(false).then(refreshPush); }
   setInterval(checkReminders, 20000); checkReminders();
   setInterval(() => syncNow(false), 3 * 60000);
   if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {
