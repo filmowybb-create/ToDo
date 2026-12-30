@@ -38,6 +38,7 @@ const P = {
   up: 'M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M17 8l-5-5-5 5M12 3v12',
   google: 'M21.8 12.2c0-.7-.1-1.4-.2-2H12v3.9h5.5a4.7 4.7 0 0 1-2 3.1v2.5h3.3c1.9-1.8 3-4.4 3-7.5zM12 22c2.7 0 5-.9 6.7-2.4l-3.3-2.5c-.9.6-2 1-3.4 1-2.6 0-4.8-1.8-5.6-4.1H3v2.6A10 10 0 0 0 12 22zM6.4 14a6 6 0 0 1 0-3.9V7.4H3a10 10 0 0 0 0 9.1zM12 5.9c1.5 0 2.8.5 3.8 1.5l2.9-2.9A10 10 0 0 0 3 7.4l3.4 2.6C7.2 7.7 9.4 5.9 12 5.9z',
 };
+const APP_VERSION = '2026.12.30-2';
 const ic = (n, cls = '') => `<svg class="i ${cls}" viewBox="0 0 24 24" aria-hidden="true"><path d="${P[n]}"/></svg>`;
 
 /* ---------- Stan interfejsu ---------- */
@@ -952,7 +953,8 @@ function openSettings() {
     </div>
     <div class="set-sec"><h3>Kopia zapasowa</h3>
       <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn" id="sExport">${ic('down')}Eksportuj (JSON)</button><label class="btn" style="cursor:pointer">${ic('up')}Importuj<input type="file" id="sImport" accept="application/json,.json" hidden></label></div>
-    </div>`,
+    </div>
+    <p class="hint" style="text-align:center;margin-top:4px">Wersja aplikacji: ${APP_VERSION} · <button class="btn" id="sUpdate" style="padding:3px 10px;font-size:12.5px">Sprawdź aktualizację</button></p>`,
     onMount: (w, close) => {
       const q = s => $(s, w);
       const on = (s, ev, fn) => { const el = q(s); if (el) el.addEventListener(ev, fn); };
@@ -1046,6 +1048,16 @@ function openSettings() {
         Store.setSettings({ serverUrl: v }); drawServer();
       });
       drawServer();
+      on('#sUpdate', 'click', async () => {
+        try {
+          const reg = await navigator.serviceWorker.getRegistration();
+          if (reg) await reg.update();
+          const txt = await fetch('js/app.js', { cache: 'no-store' }).then(r => r.text());
+          const m = txt.match(/APP_VERSION = '([^']+)'/);
+          if (m && m[1] !== APP_VERSION) { toast('Jest nowa wersja ' + m[1] + ' – wczytuję…'); setTimeout(() => location.reload(), 900); }
+          else toast('Masz najnowszą wersję');
+        } catch (e) { toast('Nie udało się sprawdzić: ' + e.message); }
+      });
       on('#sExport', 'click', () => {
         const blob = new Blob([JSON.stringify(Store.exportData(), null, 2)], { type: 'application/json' });
         const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = `zadania-${U.todayStr()}.json`; a.click();
@@ -1428,7 +1440,14 @@ async function start() {
   setInterval(checkReminders, 20000); checkReminders();
   setInterval(() => syncNow(false), 3 * 60000);
   if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {
-    navigator.serviceWorker.register('sw.js').catch(e => console.warn('SW', e));
+    // po zainstalowaniu nowej wersji service workera wczytujemy aplikację od nowa (raz), żeby od razu działała nowa wersja
+    const hadController = !!navigator.serviceWorker.controller;
+    let reloading = false;
+    navigator.serviceWorker.addEventListener('controllerchange', () => {
+      if (!hadController || reloading || ui.sel || $('.modal-wrap')) return;
+      reloading = true; location.reload();
+    });
+    navigator.serviceWorker.register('sw.js').then(r => r.update()).catch(e => console.warn('SW', e));
     navigator.serviceWorker.addEventListener('message', e => { if (e.data && e.data.open) openDetail(e.data.open); });
   }
 }
