@@ -4,7 +4,7 @@ Aplikacja do zadań i notatek z kalendarzem. Działa na Windows i Androidzie jak
 
 ## Co potrafi
 
-- **Zadania** z terminem, godziną, czasem trwania, przypomnieniem, powtarzaniem, gwiazdką i notatką.
+- **Zadania** z terminem, godziną, czasem trwania, przypomnieniem, powtarzaniem, gwiazdką i notatką. Przypomnienie wybierasz z listy (np. 15 min wcześniej) albo wpisujesz własną datę i godzinę – także dla zadań bez terminu.
 - **Notatki** jako osobny typ. Każdy element jest zadaniem albo notatką i można go przełączyć jednym kliknięciem.
 - **Widoki:** Dziś (z sumą zaplanowanego czasu), Nadchodzące, Kalendarz (tydzień / miesiąc, na telefonie 3 dni), Tablica (kanban), Ważne, Wszystkie, Notatki, Ukończone, własne listy, tagi, wyszukiwarka.
 - **Tagi** dla zadań i notatek: `#tag` przy dodawaniu albo pole „Tagi” w szczegółach. Kliknięcie tagu pokazuje wszystko z tym tagiem, a w wyszukiwarce `#pra` znajduje tagi zaczynające się od „pra”, `#praca #pilne` – z oboma.

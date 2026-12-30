@@ -308,7 +308,13 @@ const G = (() => {
       ev.start = { date: it.due };
       ev.end = { date: U.addDays(it.due, 1) };
     }
-    if (S.calReminders !== false && it.reminder != null && it.reminder >= 0 && !it.done) ev.reminders.overrides.push({ method: 'popup', minutes: it.reminder });
+    if (S.calReminders !== false && !it.done) {
+      // minuty przed początkiem wydarzenia (Google: 0–40320); własna godzina po początku wydarzenia nie trafia do kalendarza
+      const at = U.remindTime(it);
+      const evStart = it.time ? U.startOf(it).getTime() : U.parseDate(it.due).getTime();
+      const min = at == null ? null : Math.round((evStart - at) / 60000);
+      if (min != null && min >= 0 && min <= 40320) ev.reminders.overrides.push({ method: 'popup', minutes: min });
+    }
     return ev;
   }
   const hashOf = ev => JSON.stringify([ev.summary, ev.description, ev.start, ev.end, ev.reminders]);

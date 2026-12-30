@@ -120,6 +120,7 @@ const Store = (() => {
     if (!it.done && it.recurrence && it.due) {
       const next = U.nextDue(it.due, it.recurrence);
       const { id: _i, createdAt, updatedAt, doneAt, done, ...copy } = it;
+      if (copy.remindAt) copy.remindAt = U.toLocalInput(new Date(copy.remindAt).getTime() + (U.parseDate(next) - U.parseDate(it.due)));
       created = newItem({ ...copy, due: next, done: false, status: 'todo' }).id;
     }
     update(id, { done: !it.done, doneAt: !it.done ? Date.now() : null, status: !it.done ? 'done' : 'todo' });

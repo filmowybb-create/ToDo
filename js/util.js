@@ -81,6 +81,16 @@ const U = (() => {
     return d;
   }
 
+  /** Moment przypomnienia (ms) albo null. remindAt = własna data i godzina ('YYYY-MM-DDTHH:MM'). */
+  function remindTime(item) {
+    if (item.remindAt) { const t = new Date(item.remindAt).getTime(); return Number.isFinite(t) ? t : null; }
+    if (item.reminder == null || !item.due) return null;
+    return startOf(item).getTime() - item.reminder * 60000;
+  }
+  const hasReminder = item => remindTime(item) != null;
+  /** Data i godzina jako wartość pola datetime-local. */
+  const toLocalInput = ms => { const d = new Date(ms); return `${dateStr(d)}T${pad(d.getHours())}:${pad(d.getMinutes())}`; };
+
   /** Następny termin zadania cyklicznego. */
   function nextDue(due, rec) {
     switch (rec) {
@@ -167,6 +177,6 @@ const U = (() => {
   }
   function debounce(fn, ms) { let t; return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); }; }
 
-  return { normTag, tagHue, uid, pad, dateStr, todayStr, parseDate, addDays, addMonths, diffDays, weekStart, fmtDate, fmtDur, parseDur, timeToMin, minToTime, startOf, nextDue, REC_LABELS, parseQuick, esc, linkify, debounce, cap, DAYS, DAYS_SHORT, MONTHS, MONTHS_NOM };
+  return { remindTime, hasReminder, toLocalInput, normTag, tagHue, uid, pad, dateStr, todayStr, parseDate, addDays, addMonths, diffDays, weekStart, fmtDate, fmtDur, parseDur, timeToMin, minToTime, startOf, nextDue, REC_LABELS, parseQuick, esc, linkify, debounce, cap, DAYS, DAYS_SHORT, MONTHS, MONTHS_NOM };
 })();
 if (typeof module !== 'undefined') module.exports = U;

@@ -254,7 +254,7 @@ const rowHtml = (it, opts = {}) => {
   if (it.time) meta.push(`<span>${ic('clock')}${it.time}</span>`);
   if (it.duration) meta.push(`<span>${ic('dur')}${U.fmtDur(it.duration)}</span>`);
   if (it.recurrence) meta.push(`<span title="${esc(U.REC_LABELS[it.recurrence])}">${ic('repeat')}</span>`);
-  if (it.reminder != null && !it.done) meta.push(`<span title="Przypomnienie">${ic('bell')}</span>`);
+  if (U.hasReminder(it) && !it.done) meta.push(`<span title="Przypomnienie: ${esc(new Date(U.remindTime(it)).toLocaleString('pl-PL', { dateStyle: 'medium', timeStyle: 'short' }))}">${ic('bell')}${it.remindAt ? (d => `${U.fmtDate(U.dateStr(d))} ${U.pad(d.getHours())}:${U.pad(d.getMinutes())}`)(new Date(U.remindTime(it))) : ''}</span>`);
   if (it.body) meta.push(`<span title="Ma notatkę">${ic('note')}</span>`);
   if (!it.done && it.status === 'doing') meta.push(`<span class="st-doing">W toku</span>`);
   for (const t of it.tags || []) meta.push(tagChip(t));
@@ -632,11 +632,19 @@ function showEvent(ev) {
    PANEL SZCZEGÓŁÓW
    ================================================================= */
 function reminderOptions(it) {
+  const custom = `<option value="custom" ${it.remindAt ? 'selected' : ''}>Własna data i godzina…</option>`;
+  if (!it.due) return `<option value="" ${!it.remindAt ? 'selected' : ''}>Brak</option>` + custom;
   const o = it.time
     ? [[null, 'Brak'], [0, 'W chwili rozpoczęcia'], [5, '5 min wcześniej'], [10, '10 min wcześniej'], [15, '15 min wcześniej'], [30, '30 min wcześniej'], [60, '1 godz. wcześniej'], [120, '2 godz. wcześniej'], [1440, '1 dzień wcześniej']]
     : [[null, 'Brak'], [-540, 'W dniu terminu o 9:00 (tylko w aplikacji)'], [900, 'Dzień wcześniej o 9:00'], [360, 'Dzień wcześniej o 18:00'], [2340, '2 dni wcześniej o 9:00']];
   if (it.reminder != null && !o.some(([v]) => v === it.reminder)) o.push([it.reminder, `${it.reminder} min wcześniej`]);
-  return o.map(([v, l]) => `<option value="${v ?? ''}" ${v === it.reminder ? 'selected' : ''}>${l}</option>`).join('');
+  return o.map(([v, l]) => `<option value="${v ?? ''}" ${!it.remindAt && v === it.reminder ? 'selected' : ''}>${l}</option>`).join('') + custom;
+}
+function reminderHint(it) {
+  const at = U.remindTime(it);
+  if (at == null) return '';
+  const past = at < Date.now();
+  return `<div class="hint" style="margin:2px 0 0;${past ? 'color:var(--danger)' : ''}">${ic('bell')} ${past ? 'Minęło: ' : 'Przypomnę: '}${esc(new Date(at).toLocaleString('pl-PL', { weekday: 'short', day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' }))}</div>`;
 }
 
 function openDetail(id) {
@@ -682,7 +690,8 @@ function renderDetail(focusTitle) {
         <div class="field"><label for="dDur">Czas trwania</label><input class="inp" id="dDur" list="durList" placeholder="np. 45m, 1h30" value="${it.duration ? U.fmtDur(it.duration).replace(' godz.', 'h') : ''}">
           <datalist id="durList"><option value="15 min"><option value="30 min"><option value="45 min"><option value="1 h"><option value="1 h 30 min"><option value="2 h"><option value="3 h"><option value="4 h"></datalist></div>
       </div>
-      <div class="field"><label for="dRem">Przypomnienie</label><select class="inp" id="dRem" ${it.due ? '' : 'disabled'}>${reminderOptions(it)}</select></div>
+      <div class="field"><label for="dRem">Przypomnienie</label><select class="inp" id="dRem">${reminderOptions(it)}</select>
+        ${it.remindAt ? `<input class="inp" type="datetime-local" id="dRemAt" value="${esc(it.remindAt)}" style="margin-top:6px">` : ''}${reminderHint(it)}</div>
       <div class="field"><label for="dRec">Powtarzanie</label><select class="inp" id="dRec" ${it.due ? '' : 'disabled'}>${Object.entries(U.REC_LABELS).map(([k, v]) => `<option value="${k}" ${k === (it.recurrence || '') ? 'selected' : ''}>${v}</option>`).join('')}</select></div>` : ''}
       ${!isNote ? `<div class="field"><label for="dStatus">Status</label><select class="inp" id="dStatus">${STATUS.map(([k, l]) => `<option value="${k}" ${k === Store.statusOf(it) ? 'selected' : ''}>${l}</option>`).join('')}</select></div>` : ''}
       <div class="field"><label for="dTag">Tagi</label>
@@ -741,7 +750,15 @@ function bindDetail() {
         const v = U.parseDur(e.target.value.replace(/\s*h\s*/g, 'h').replace(/\s*min/g, 'm').replace(/\s/g, ''));
         detailPatch({ duration: v || null }); break;
       }
-      case 'dRem': detailPatch({ reminder: e.target.value === '' ? null : +e.target.value }, false); break;
+      case 'dRem': {
+        if (e.target.value === 'custom') {
+          const base = U.hasReminder(it) ? U.remindTime(it) : (it.due ? (it.time ? U.startOf(it).getTime() - 15 * 60000 : U.parseDate(it.due).getTime() + 9 * 3600e3) : Math.ceil((Date.now() + 3600e3) / 900e3) * 900e3);
+          detailPatch({ remindAt: U.toLocalInput(base), reminder: null });
+          setTimeout(() => { const x = $('#dRemAt'); if (x) { x.focus(); try { x.showPicker && x.showPicker(); } catch (_) { } } }, 60);
+        } else detailPatch({ remindAt: null, reminder: e.target.value === '' ? null : +e.target.value });
+        break;
+      }
+      case 'dRemAt': detailPatch({ remindAt: e.target.value || null }); break;
       case 'dRec': detailPatch({ recurrence: e.target.value }, false); break;
       case 'dList': detailPatch({ listId: e.target.value }, false); break;
       case 'dStatus': Store.setStatus(it.id, e.target.value); renderDetail(); break;
@@ -777,7 +794,7 @@ function addTag(raw) {
 }
 function setDue(it, due) {
   const p = { due };
-  if (!due) Object.assign(p, { time: null, reminder: null, recurrence: '' });
+  if (!due) Object.assign(p, { time: null, reminder: null, recurrence: '' });  // własna godzina przypomnienia (remindAt) zostaje
   detailPatch(p);
 }
 
@@ -1062,11 +1079,11 @@ async function uploadReminders(force) {
   if (!G.hasSession() || !navigator.onLine) return;
   const now = Date.now(), list = [];
   for (const it of tasks()) {
-    if (it.done || it.reminder == null || !it.due) continue;
-    const at = U.startOf(it).getTime() - it.reminder * 60000;
-    if (at < now - 30 * 60000 || at > now + 60 * 86400000) continue;
-    const day = U.cap(U.fmtDate(it.due, { full: true, weekday: true }));
-    const body = (it.time ? `${it.time}${it.duration ? ' · ' + U.fmtDur(it.duration) : ''} – ${day}` : `${day} (cały dzień)`);
+    if (it.done) continue;
+    const at = U.remindTime(it);
+    if (at == null || at < now - 30 * 60000 || at > now + 60 * 86400000) continue;
+    const day = it.due ? U.cap(U.fmtDate(it.due, { full: true, weekday: true })) : '';
+    const body = !it.due ? 'Przypomnienie' : (it.time ? `${it.time}${it.duration ? ' · ' + U.fmtDur(it.duration) : ''} – ${day}` : `${day} (cały dzień)`);
     list.push({ k: it.id + '@' + at, at, title: it.title || '(bez tytułu)', body, item: it.id });
   }
   list.sort((a, b) => a.at - b.at);
@@ -1120,13 +1137,13 @@ function checkReminders() {
   const now = Date.now(), L = Store.local;
   let changed = false;
   for (const it of tasks()) {
-    if (it.done || it.reminder == null || !it.due) continue;
-    const start = U.startOf(it);
-    const at = start.getTime() - it.reminder * 60000;
+    if (it.done) continue;
+    const at = U.remindTime(it);
+    if (at == null) continue;
     const key = it.id + '@' + at;
     if (now >= at && now - at < 15 * 60000 && !L.notified[key]) {
       L.notified[key] = now; changed = true;
-      const when = it.time ? `${U.fmtDate(it.due)}, ${it.time}` : U.fmtDate(it.due);
+      const when = !it.due ? 'przypomnienie' : it.time ? `${U.fmtDate(it.due)}, ${it.time}` : U.fmtDate(it.due);
       toast(`🔔 ${it.title} – ${when}`, 'Otwórz', () => openDetail(it.id), 10000);
       if (Store.settings.notifications && !pushOnHere() && 'Notification' in self && Notification.permission === 'granted') {
         const opts = { body: when + (it.duration ? ' · ' + U.fmtDur(it.duration) : ''), tag: key, icon: 'icons/icon-192.png', badge: 'icons/icon-192.png', data: { id: it.id } };
