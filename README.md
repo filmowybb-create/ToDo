@@ -16,6 +16,7 @@ Aplikacja do zadań i notatek z kalendarzem. Działa na Windows i Androidzie jak
 - **Powiadomienia push i stałe logowanie** przez własny darmowy serwer Cloudflare – opis na końcu.
 - **Udostępnianie na Androidzie:** w dowolnej aplikacji wybierz „Udostępnij” → **Zadania**, a strona lub tekst zostanie nowym zadaniem (link trafia do notatki). Działa w zainstalowanej aplikacji.
 - **Offline:** wszystko działa bez internetu i synchronizuje się po powrocie sieci.
+- **Gest na telefonie:** przesunięcie zadania palcem w lewo usuwa je (z przyciskiem „Cofnij”).
 - **Przeciąganie** zadań w kalendarzu (na komputerze), a kliknięcie w pustą godzinę tworzy zadanie na tę godzinę.
 
 ### Szybkie dodawanie – składnia

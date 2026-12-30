@@ -283,3 +283,12 @@ textarea.inp { resize: vertical; min-height: 120px; line-height: 1.5; }
 @media (max-width: 420px) { .notes-grid { grid-template-columns: 1fr; } }
 .btn:disabled { opacity: .5; cursor: default; }
 .hint svg.i { width: 14px; height: 14px; vertical-align: -2px; }
+
+/* Przesuwanie zadania w lewo = usuwanie */
+.swipe-wrap { position: relative; margin-bottom: 6px; border-radius: var(--radius); }
+.swipe-wrap > .row { margin-bottom: 0; position: relative; z-index: 1; touch-action: pan-y; }
+.swipe-bg { position: absolute; inset: 0; border-radius: var(--radius); background: var(--danger); color: #fff; display: flex; align-items: center; justify-content: flex-end; gap: 8px; padding-right: 22px; font-weight: 600; font-size: 14px; opacity: 0; pointer-events: none; }
+.swipe-wrap.swiping { overflow: hidden; }
+.swipe-wrap.swiping .swipe-bg { opacity: .75; }
+.swipe-bg.ready { opacity: 1 !important; }
+.swipe-bg svg { transition: transform .15s; } .swipe-bg.ready svg { transform: scale(1.25); }

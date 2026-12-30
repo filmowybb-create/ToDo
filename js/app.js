@@ -264,10 +264,10 @@ const rowHtml = (it, opts = {}) => {
   if (it.body) meta.push(`<span title="Ma notatkę">${ic('note')}</span>`);
   if (!it.done && it.status === 'doing') meta.push(`<span class="st-doing">W toku</span>`);
   for (const t of it.tags || []) meta.push(tagChip(t));
-  return `<div class="row ${it.done ? 'done' : ''} ${ui.sel === it.id ? 'sel' : ''}" data-id="${it.id}">
+  return `<div class="swipe-wrap"><div class="swipe-bg" aria-hidden="true">${ic('trash')}<span>Usuń</span></div><div class="row ${it.done ? 'done' : ''} ${ui.sel === it.id ? 'sel' : ''}" data-id="${it.id}">
     <button class="check" data-act="toggle" aria-label="${it.done ? 'Oznacz jako nieukończone' : 'Ukończ'}">${ic('check')}</button>
     <div class="r-main"><div class="r-title">${esc(it.title) || '<i style="color:var(--muted)">(bez tytułu)</i>'}</div>${meta.length ? `<div class="r-meta">${meta.join('')}</div>` : ''}</div>
-    <button class="star ${it.starred ? 'on' : ''}" data-act="star" aria-label="Ważne">${ic('star')}</button></div>`;
+    <button class="star ${it.starred ? 'on' : ''}" data-act="star" aria-label="Ważne">${ic('star')}</button></div></div>`;
 };
 const evRowHtml = (ev, i) => `<div class="row ev-row" style="--c:${esc(ev.color)}" data-ev="${i}">
   <div class="r-main"><div class="r-title">${esc(ev.title)}</div><div class="r-meta"><span>${ic('clock')}${ev.allDay ? 'Cały dzień' : ev.time + ' · ' + U.fmtDur(ev.duration)}</span><span>${esc(ev.calName)}</span></div></div></div>`;
@@ -615,6 +615,55 @@ function bindCalendarSwipe() {
   v.addEventListener('touchcancel', () => { const el = $('.week') || $('.month'); if (el) { el.style.transform = ''; el.style.opacity = ''; } s = null; });
 }
 let suppressClick = false;
+
+/** Przesunięcie zadania palcem w lewo usuwa je (z możliwością cofnięcia). */
+function bindRowSwipe() {
+  const v = $('#view');
+  let s = null;
+  const reset = (row, wrap, animate) => {
+    if (!row) return;
+    row.style.transition = animate ? 'transform .2s ease' : '';
+    row.style.transform = '';
+    setTimeout(() => { row.style.transition = ''; wrap && wrap.classList.remove('swiping'); }, animate ? 200 : 0);
+  };
+  v.addEventListener('touchstart', e => {
+    const row = e.target.closest('.swipe-wrap > .row');
+    if (!row || e.touches.length !== 1) { s = null; return; }
+    const t = e.touches[0];
+    s = { row, wrap: row.parentElement, bg: row.parentElement.querySelector('.swipe-bg'), x: t.clientX, y: t.clientY, dx: 0, lock: null, w: row.offsetWidth };
+  }, { passive: true });
+  v.addEventListener('touchmove', e => {
+    if (!s) return;
+    const t = e.touches[0], dx = t.clientX - s.x, dy = t.clientY - s.y;
+    if (!s.lock && (Math.abs(dx) > 10 || Math.abs(dy) > 10)) s.lock = Math.abs(dx) > Math.abs(dy) * 1.2 && dx < 0 ? 'x' : 'y';
+    if (s.lock !== 'x') return;
+    if (e.cancelable) e.preventDefault();
+    s.dx = Math.min(0, dx);
+    s.wrap.classList.add('swiping');
+    s.row.style.transform = `translateX(${s.dx}px)`;
+    s.bg.classList.toggle('ready', -s.dx > Math.min(130, s.w * 0.35));
+  }, { passive: false });
+  const end = () => {
+    if (!s) return;
+    const { row, wrap, dx, w, lock } = s; s = null;
+    if (lock !== 'x') return;
+    suppressClick = true; setTimeout(() => suppressClick = false, 350);
+    if (-dx <= Math.min(130, w * 0.35)) return reset(row, wrap, true);
+    const id = row.dataset.id, it = Store.get(id);
+    row.style.transition = 'transform .18s ease-in';
+    row.style.transform = `translateX(${-w - 20}px)`;
+    wrap.style.height = wrap.offsetHeight + 'px';
+    setTimeout(() => { wrap.style.transition = 'height .18s ease, margin .18s ease'; wrap.style.height = '0px'; wrap.style.marginBottom = '0px'; }, 170);
+    setTimeout(() => {
+      if (ui.sel === id) closeDetail();
+      Store.remove(id);
+      if (navigator.vibrate) try { navigator.vibrate(15); } catch (_) { }
+      toast(`Usunięto: ${(it && it.title) || 'zadanie'}`, 'Cofnij', () => Store.update(id, { deleted: false }), 6000);
+    }, 360);
+  };
+  v.addEventListener('touchend', end);
+  v.addEventListener('touchcancel', () => { if (s) reset(s.row, s.wrap, true); s = null; });
+}
 
 function showEvent(ev) {
   const when = ev.allDay
@@ -1363,7 +1412,7 @@ function handleShare() {
 async function start() {
   await Store.load();
   applyTheme();
-  bindGlobal(); bindView(); bindDetail(); bindCalendarSwipe();
+  bindGlobal(); bindView(); bindDetail(); bindCalendarSwipe(); bindRowSwipe();
   setQaType('task');
   Store.on(kind => {
     if (kind === 'items' || kind === 'lists' || kind === 'merge') render();
