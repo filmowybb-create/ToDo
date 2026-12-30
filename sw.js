@@ -1,5 +1,5 @@
 /* Zadania – service worker: działanie offline i obsługa kliknięć w powiadomienia */
-const CACHE = 'zadania-v10';
+const CACHE = 'zadania-v11';
 const SHELL = ['./', 'index.html', 'css/app.css', 'js/util.js', 'js/store.js', 'js/google.js', 'js/app.js', 'manifest.webmanifest', 'icons/icon.svg', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/badge.png'];
 
 self.addEventListener('install', e => {
@@ -33,6 +33,7 @@ self.addEventListener('notificationclick', e => {
 
 /* ---------- Powiadomienia push z serwera ----------
    Serwer wysyła pusty sygnał, a treść powiadomień pobieramy stąd z serwera (dla tego urządzenia). */
+const DEFAULT_SERVER = 'https://zadania.filmowybb.workers.dev';
 function serverUrl() {
   return new Promise(res => {
     try {
@@ -42,7 +43,7 @@ function serverUrl() {
       r.onsuccess = () => {
         try {
           const q = r.result.transaction('kv', 'readonly').objectStore('kv').get('state');
-          q.onsuccess = () => res(((q.result && q.result.settings && q.result.settings.serverUrl) || '').replace(/\/+$/, ''));
+          q.onsuccess = () => res(((q.result && q.result.settings && q.result.settings.serverUrl) || DEFAULT_SERVER).replace(/\/+$/, ''));
           q.onerror = () => res('');
         } catch (_) { res(''); }
       };

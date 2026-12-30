@@ -9,7 +9,7 @@ const Store = (() => {
   const DEFAULT_SETTINGS = {
     clientId: '842853255553-pocp3184gghftlifk37u9gahcnjf92f6.apps.googleusercontent.com', // OAuth Client ID z Google Cloud
     googleOn: false,
-    serverUrl: '',        // adres serwera Cloudflare (logowanie na stałe, powiadomienia push)
+    serverUrl: 'https://zadania.filmowybb.workers.dev', // adres serwera Cloudflare (logowanie na stałe, powiadomienia push)
     calReminders: true,   // przypomnienia także w Kalendarzu Google
     googleEmail: '',      // podpowiedź konta przy odnawianiu sesji
     showCalendars: ['primary'],
@@ -65,6 +65,7 @@ const Store = (() => {
       state.lists = saved.lists || {};
       state.settings = { ...DEFAULT_SETTINGS, ...(saved.settings || {}) };
       if (!state.settings.clientId) state.settings.clientId = DEFAULT_SETTINGS.clientId;
+      if (!state.settings.serverUrl) state.settings.serverUrl = DEFAULT_SETTINGS.serverUrl;
       state.local = { ...state.local, ...(saved.local || {}) };
     }
     if (!Object.values(state.lists).some(l => !l.deleted)) {
