@@ -1,5 +1,5 @@
 /* Zadania – service worker: działanie offline i obsługa kliknięć w powiadomienia */
-const CACHE = 'zadania-v14';
+const CACHE = 'zadania-v15';
 const SHELL = ['./', 'index.html', 'css/app.css', 'js/util.js', 'js/store.js', 'js/google.js', 'js/app.js', 'manifest.webmanifest', 'icons/icon.svg', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/badge.png'];
 
 self.addEventListener('install', e => {
@@ -53,15 +53,33 @@ function serverUrl() {
 
 self.addEventListener('push', e => {
   e.waitUntil((async () => {
-    let msgs = [];
-    try {
-      const [sub, url] = await Promise.all([self.registration.pushManager.getSubscription(), serverUrl()]);
-      if (sub && url) {
+    let msgs = [], fetched = false;
+    const [sub, url] = await Promise.all([self.registration.pushManager.getSubscription(), serverUrl()]).catch(() => [null, '']);
+    // telefon budzi się z uśpienia – sieć bywa niedostępna przez chwilę, więc próbujemy kilka razy
+    for (let i = 0; i < 3 && sub && url && !fetched; i++) {
+      if (i) await new Promise(r => setTimeout(r, 2000 * i));
+      try {
         const r = await fetch(url + '/push/pending', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ endpoint: sub.endpoint }) });
-        if (r.ok) msgs = (await r.json()).messages || [];
+        if (r.ok) { msgs = (await r.json()).messages || []; fetched = true; }
+      } catch (_) { }
+    }
+    if (!msgs.length) {
+      // pobrane, ale pusto = treść pokazało już wcześniejsze powiadomienie; Chrome wymaga jednak widocznego powiadomienia
+      if (fetched && (await self.registration.getNotifications().catch(() => [])).length) return;
+      msgs = [{ title: 'Zadania', body: 'Masz przypomnienie – otwórz aplikację', tag: 'zadania' }];
+    }
+    const seen = new Set(), now = Date.now();
+    msgs = msgs.filter(m => { const k = m.tag || m.id; if (seen.has(k)) return false; seen.add(k); return true; });
+    for (const m of msgs) {
+      // tag przypomnienia ma postać idZadania@czas – po nim rozpoznajemy spóźnione powiadomienia
+      const at = +((m.tag || '').match(/@(\d{12,})$/) || [])[1];
+      if (at && now - at > 10 * 60000) {
+        const d = new Date(at), hh = String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
+        const day = d.toDateString() === new Date().toDateString() ? '' : ` ${d.getDate()}.${String(d.getMonth() + 1).padStart(2, '0')}`;
+        m.title = 'Zaległe: ' + (m.title || 'Zadania');
+        m.body = `Było na ${hh}${day}` + (m.body ? ' · ' + m.body : '');
       }
-    } catch (_) { }
-    if (!msgs.length) msgs = [{ title: 'Zadania', body: 'Masz przypomnienie – otwórz aplikację', tag: 'zadania' }];
+    }
     await Promise.all(msgs.map(m => self.registration.showNotification(m.title || 'Zadania', {
       body: m.body || '', tag: m.tag || undefined, renotify: true,
       icon: 'icons/icon-192.png', badge: 'icons/badge.png', vibrate: [200, 100, 200],
