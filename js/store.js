@@ -22,6 +22,7 @@ const Store = (() => {
     weekStartHour: 7,
     notifications: false,
     theme: 'auto',
+    viewOpts: {},         // sortowanie i grupowanie zapamiętane dla każdego widoku
     accent: '#2563eb',
   };
 

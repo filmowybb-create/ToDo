@@ -292,3 +292,18 @@ textarea.inp { resize: vertical; min-height: 120px; line-height: 1.5; }
 .swipe-wrap.swiping .swipe-bg { opacity: .75; }
 .swipe-bg.ready { opacity: 1 !important; }
 .swipe-bg svg { transition: transform .15s; } .swipe-bg.ready svg { transform: scale(1.25); }
+
+/* Priorytety, sortowanie */
+.prio { font-weight: 600; } .prio svg { width: 13px; height: 13px; }
+.prio.pr3 { color: #dc2626; } .prio.pr3 svg { fill: #dc2626; }
+.prio.pr2 { color: #ea580c; } .prio.pr2 svg { fill: #ea580c; }
+.prio.pr1 { color: #2563eb; } .prio.pr1 svg { fill: #2563eb; }
+.group-h .prio { font-size: 13px; }
+.gcount { font-weight: 500; font-size: 12px; background: var(--panel2); border-radius: 99px; padding: 0 7px; }
+.icon-btn.on { color: var(--accent); background: var(--accent-soft); }
+.sort-note { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--muted); margin: 0 2px 10px; }
+.sort-note svg { width: 15px; height: 15px; } .sort-note b { color: var(--text); font-weight: 600; }
+.sort-note button { color: var(--muted); display: flex; padding: 2px; border-radius: 6px; } .sort-note button:hover { background: var(--panel2); color: var(--text); }
+.opt-list { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 4px; }
+.opt-list button { padding: 7px 13px; border: 1px solid var(--line); border-radius: 99px; font-size: 14px; }
+.opt-list button.on { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }

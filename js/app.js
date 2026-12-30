@@ -33,12 +33,14 @@ const P = {
   swap: 'M7 16V4M3 8l4-4 4 4M17 8v12M21 16l-4 4-4-4',
   chevd: 'm6 9 6 6 6-6',
   kanban: 'M4 3h4v18H4zM10 3h4v12h-4zM16 3h4v8h-4z',
+  flag: 'M5 21V4M5 4h11l-2 4 2 4H5',
+  sort: 'M4 6h11M4 12h7M4 18h4M18 4v16M15 17l3 3 3-3',
   tag: 'M20.6 13.4 13.4 20.6a2 2 0 0 1-2.8 0L3 13V3h10l7.6 7.6a2 2 0 0 1 0 2.8zM7.5 7.5h.01',
   down: 'M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3',
   up: 'M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M17 8l-5-5-5 5M12 3v12',
   google: 'M21.8 12.2c0-.7-.1-1.4-.2-2H12v3.9h5.5a4.7 4.7 0 0 1-2 3.1v2.5h3.3c1.9-1.8 3-4.4 3-7.5zM12 22c2.7 0 5-.9 6.7-2.4l-3.3-2.5c-.9.6-2 1-3.4 1-2.6 0-4.8-1.8-5.6-4.1H3v2.6A10 10 0 0 0 12 22zM6.4 14a6 6 0 0 1 0-3.9V7.4H3a10 10 0 0 0 0 9.1zM12 5.9c1.5 0 2.8.5 3.8 1.5l2.9-2.9A10 10 0 0 0 3 7.4l3.4 2.6C7.2 7.7 9.4 5.9 12 5.9z',
 };
-const APP_VERSION = '2026.12.30-2';
+const APP_VERSION = '2026.12.30-3';
 const ic = (n, cls = '') => `<svg class="i ${cls}" viewBox="0 0 24 24" aria-hidden="true"><path d="${P[n]}"/></svg>`;
 
 /* ---------- Stan interfejsu ---------- */
@@ -238,9 +240,15 @@ function render() {
       html = viewList(l); break;
     }
   }
+  if (optKey()) {
+    const o = viewOpts();
+    if (!isDefaultOpts(o)) html = viewSorted(o);
+    tools = `<button class="icon-btn ${isDefaultOpts(o) ? '' : 'on'}" id="sortBtn" title="Sortuj i grupuj" aria-label="Sortuj i grupuj">${ic('sort')}</button>` + tools;
+  }
   $('#viewTitle').textContent = title;
   document.title = title + ' · Zadania';
   $('#viewTools').innerHTML = tools;
+  const sb = $('#sortBtn'); if (sb) sb.onclick = openSortMenu;
   v.innerHTML = html;
   v.scrollTop = keep;
   if (ui.view === 'calendar' && !ui.search) afterCalendar(weekScroll);
@@ -263,6 +271,7 @@ const rowHtml = (it, opts = {}) => {
   if (it.recurrence) meta.push(`<span title="${esc(U.REC_LABELS[it.recurrence])}">${ic('repeat')}</span>`);
   if (U.hasReminder(it) && !it.done) meta.push(`<span title="Przypomnienie: ${esc(new Date(U.remindTime(it)).toLocaleString('pl-PL', { dateStyle: 'medium', timeStyle: 'short' }))}">${ic('bell')}${it.remindAt ? (d => `${U.fmtDate(U.dateStr(d))} ${U.pad(d.getHours())}:${U.pad(d.getMinutes())}`)(new Date(U.remindTime(it))) : ''}</span>`);
   if (it.body) meta.push(`<span title="Ma notatkę">${ic('note')}</span>`);
+  if (it.priority) meta.unshift(prioChip(it.priority));
   if (!it.done && it.status === 'doing') meta.push(`<span class="st-doing">W toku</span>`);
   for (const t of it.tags || []) meta.push(tagChip(t));
   return `<div class="swipe-wrap"><div class="swipe-bg" aria-hidden="true">${ic('trash')}<span>Usuń</span></div><div class="row ${it.done ? 'done' : ''} ${ui.sel === it.id ? 'sel' : ''}" data-id="${it.id}">
@@ -279,6 +288,115 @@ function doneGroup(list) {
   if (!list.length) return '';
   const open = ui.showDone;
   return `<div class="group"><div class="group-h"><button data-act="showdone">${ic(open ? 'chevd' : 'right')}Ukończone (${list.length})</button></div>${open ? list.map(i => rowHtml(i)).join('') : ''}</div>`;
+}
+
+/* =================================================================
+   SORTOWANIE I GRUPOWANIE
+   ================================================================= */
+const PRIOS = [[3, 'Wysoki'], [2, 'Średni'], [1, 'Niski'], [0, 'Brak']];
+const PRIO_NAME = { 3: 'Wysoki', 2: 'Średni', 1: 'Niski', 0: 'Brak' };
+const prioChip = p => `<span class="prio pr${p}" title="Priorytet: ${PRIO_NAME[p].toLowerCase()}">${ic('flag')}${PRIO_NAME[p]}</span>`;
+const SORTS = [['auto', 'Domyślnie'], ['alpha', 'Alfabetycznie'], ['list', 'Lista'], ['due', 'Termin'], ['priority', 'Priorytet']];
+const GROUPS = [['auto', 'Domyślnie'], ['none', 'Bez grupowania'], ['list', 'Lista'], ['priority', 'Priorytet'], ['week', 'Tydzień roku']];
+const SORTABLE = ['today', 'upcoming', 'starred', 'all', 'list', 'tag'];
+const optKey = () => ui.search ? null : (SORTABLE.includes(ui.view) ? ui.view : null);
+function viewOpts() { const k = optKey(); return (k && (Store.settings.viewOpts || {})[k]) || { sort: 'auto', group: 'auto' }; }
+function setViewOpts(o) { const k = optKey(); if (!k) return; Store.setSettings({ viewOpts: { ...(Store.settings.viewOpts || {}), [k]: o } }); render(); }
+const isDefaultOpts = o => o.sort === 'auto' && o.group === 'auto';
+
+const listIndex = id => { const i = Store.lists().findIndex(l => l.id === id); return i < 0 ? 999 : i; };
+const SORT_FN = {
+  auto: cmpTask, due: cmpTask,
+  alpha: (a, b) => (a.title || '').localeCompare(b.title || '', 'pl', { sensitivity: 'base' }) || cmpTask(a, b),
+  list: (a, b) => listIndex(a.listId) - listIndex(b.listId) || cmpTask(a, b),
+  priority: (a, b) => (b.priority || 0) - (a.priority || 0) || cmpTask(a, b),
+};
+function weekLabel(ds) {
+  const { year, week } = U.isoWeek(ds), mon = U.weekStart(ds), sun = U.addDays(mon, 6);
+  const a = U.parseDate(mon), b = U.parseDate(sun), cur = U.weekStart(U.todayStr());
+  const rel = mon === cur ? ' · ten tydzień' : mon === U.addDays(cur, 7) ? ' · następny tydzień' : mon < cur ? ' · minione' : '';
+  const range = `${a.getDate()} ${U.MONTHS[a.getMonth()].slice(0, 3)} – ${b.getDate()} ${U.MONTHS[b.getMonth()].slice(0, 3)}`;
+  return `Tydzień ${week}${year !== new Date().getFullYear() ? ' / ' + year : ''} <span style="font-weight:500">· ${range}${rel}</span>`;
+}
+/** Klucz (do kolejności) i nagłówek grupy dla zadania. */
+function groupOf(it, mode) {
+  const t = U.todayStr();
+  switch (mode) {
+    case 'list': return [String(listIndex(it.listId)).padStart(3, '0'), `<span class="dot" style="width:9px;height:9px;border-radius:50%;background:${esc(listColor(it.listId))}"></span>${esc(listName(it.listId))}`];
+    case 'priority': { const p = it.priority || 0; return [String(3 - p), p ? prioChip(p) : 'Bez priorytetu']; }
+    case 'week': {
+      if (!it.due) return ['~', 'Bez terminu'];
+      const { year, week } = U.isoWeek(it.due);
+      return [`${year}-${String(week).padStart(2, '0')}`, weekLabel(it.due)];
+    }
+    case 'today': return it.due < t ? ['0', 'Zaległe'] : ['1', 'Na dziś'];
+    case 'day': {
+      if (it.due < t) return ['0', 'Zaległe'];
+      if (it.due >= U.addDays(t, 7)) return ['9', 'Później'];
+      return [it.due, `${U.fmtDate(it.due)} <span style="font-weight:500">· ${U.fmtDate(it.due, { full: true, weekday: U.diffDays(t, it.due) < 2 })}</span>`];
+    }
+    default: return ['', ''];
+  }
+}
+/** Zadania widoku: otwarte, ukończone i dodatki (wydarzenia, notatki). */
+function taskSet() {
+  const t = U.todayStr(), T = tasks();
+  switch (ui.view) {
+    case 'today': {
+      const evs = eventsFor(t, U.addDays(t, 1)).filter(e => e.date <= t && e.endDate >= t);
+      return { open: T.filter(i => !i.done && i.due && i.due <= t), done: T.filter(i => i.done && i.doneAt && U.dateStr(new Date(i.doneAt)) === t), pre: evs.length ? group('Z kalendarza', evs.map(e => evRowHtml(e, ui.evIndex.indexOf(e))).join('')) : '', auto: 'today', empty: 'Na dziś nic nie zostało.' };
+    }
+    case 'upcoming': return { open: T.filter(i => !i.done && i.due), done: [], auto: 'day', empty: 'Brak zaplanowanych zadań.' };
+    case 'starred': return { open: T.filter(i => i.starred && !i.done), done: [], auto: 'none', empty: 'Oznacz zadanie gwiazdką, żeby trafiło tutaj.' };
+    case 'all': return { open: T.filter(i => !i.done), done: [], auto: 'list', empty: 'Brak zadań.' };
+    case 'list': {
+      const N = notes().filter(i => i.listId === ui.listId);
+      return { open: T.filter(i => !i.done && i.listId === ui.listId), done: T.filter(i => i.done && i.listId === ui.listId).sort((a, b) => b.doneAt - a.doneAt), post: N.length ? `<div class="group"><div class="group-h">Notatki</div>${notesGrid(N)}</div>` : '', auto: 'none', empty: 'Lista jest pusta.', hideList: true };
+    }
+    case 'tag': {
+      const has = i => (i.tags || []).includes(ui.tag), N = notes().filter(has);
+      return { open: T.filter(i => !i.done && has(i)), done: T.filter(i => i.done && has(i)), post: N.length ? group('Notatki', notesGrid(N)) : '', auto: 'none', empty: 'Nic nie ma tego tagu.' };
+    }
+  }
+}
+function viewSorted(o) {
+  const S = taskSet();
+  const mode = o.group === 'auto' ? S.auto : o.group;
+  const sorted = S.open.slice().sort(SORT_FN[o.sort] || cmpTask);
+  const groups = new Map();
+  for (const it of sorted) {
+    const [k, label] = groupOf(it, mode);
+    if (!groups.has(k)) groups.set(k, { label, items: [] });
+    groups.get(k).items.push(it);
+  }
+  const keys = [...groups.keys()].sort();
+  const label = (arr, v) => (arr.find(([k]) => k === v) || [, ''])[1];
+  const note = `<div class="sort-note">${ic('sort')}<span>Sortowanie: <b>${label(SORTS, o.sort)}</b> · Grupy: <b>${label(GROUPS, o.group)}</b></span><button data-act="sortreset" title="Przywróć domyślne">${ic('x')}</button></div>`;
+  const body = sorted.length
+    ? keys.map(k => { const g = groups.get(k); const inner = g.items.map(i => rowHtml(i, { showList: !(S.hideList || mode === 'list') })).join(''); return mode === 'none' || !g.label ? inner : group(`${g.label} <span class="gcount">${g.items.length}</span>`, inner, k === '0' && (mode === 'today' || mode === 'day') ? 'overdue' : ''); }).join('')
+    : empty(S.empty, 'check');
+  return note + (S.pre || '') + body + doneGroup(S.done || []) + (S.post || '');
+}
+function openSortMenu() {
+  const draw = (w) => {
+    const o = viewOpts();
+    $('.m-body', w).innerHTML = `
+      <div class="field"><span class="flabel">Sortuj</span><div class="opt-list">${SORTS.map(([k, l]) => `<button data-sort="${k}" class="${o.sort === k ? 'on' : ''}">${l}</button>`).join('')}</div></div>
+      <div class="field"><span class="flabel">Grupuj</span><div class="opt-list">${GROUPS.map(([k, l]) => `<button data-group="${k}" class="${o.group === k ? 'on' : ''}">${l}</button>`).join('')}</div></div>
+      <p class="hint">Ustawienie zapamiętuje się osobno dla każdego widoku (${esc(VIEWS[ui.view] ? VIEWS[ui.view].title : ui.view === 'list' ? 'wszystkie listy' : 'tagi')}). „Domyślnie” to układ, jaki widok miał do tej pory.</p>`;
+  };
+  modal({
+    title: 'Sortuj i grupuj', body: '', foot: `<button class="btn" id="sortDef">Przywróć domyślne</button><button class="btn primary" data-close>Gotowe</button>`,
+    onMount: (w) => {
+      draw(w);
+      w.addEventListener('click', e => {
+        const s = e.target.closest('[data-sort]'), g = e.target.closest('[data-group]');
+        if (s) { setViewOpts({ ...viewOpts(), sort: s.dataset.sort }); draw(w); }
+        if (g) { setViewOpts({ ...viewOpts(), group: g.dataset.group }); draw(w); }
+        if (e.target.closest('#sortDef')) { setViewOpts({ sort: 'auto', group: 'auto' }); draw(w); }
+      });
+    },
+  });
 }
 
 function viewToday() {
@@ -397,6 +515,7 @@ function kcard(it, st) {
   if (it.duration) meta.push(`<span>${ic('dur')}${U.fmtDur(it.duration)}</span>`);
   if (it.recurrence) meta.push(`<span>${ic('repeat')}</span>`);
   if (ui.kb.group === 'status' && !ui.kb.list) meta.push(`<span><span class="dot" style="width:7px;height:7px;border-radius:50%;background:${esc(listColor(it.listId))}"></span>${esc(listName(it.listId))}</span>`);
+  if (it.priority) meta.unshift(prioChip(it.priority));
   for (const tg of it.tags || []) meta.push(tagChip(tg));
   const idx = STATUS.findIndex(([k]) => k === st);
   const mv = ui.kb.group === 'status' ? `<div class="kmove">${idx > 0 ? `<button data-kb="move" data-v="${STATUS[idx - 1][0]}" title="Do: ${STATUS[idx - 1][1]}">${ic('left')}</button>` : '<span></span>'}${idx < 2 ? `<button data-kb="move" data-v="${STATUS[idx + 1][0]}" title="Do: ${STATUS[idx + 1][1]}">${ic('right')}</button>` : ''}</div>` : '';
@@ -749,6 +868,7 @@ function renderDetail(focusTitle) {
       <div class="field"><label for="dRem">Przypomnienie</label><select class="inp" id="dRem">${reminderOptions(it)}</select>
         ${it.remindAt ? `<input class="inp" type="datetime-local" id="dRemAt" value="${esc(it.remindAt)}" style="margin-top:6px">` : ''}${reminderHint(it)}</div>
       <div class="field"><label for="dRec">Powtarzanie</label><select class="inp" id="dRec" ${it.due ? '' : 'disabled'}>${Object.entries(U.REC_LABELS).map(([k, v]) => `<option value="${k}" ${k === (it.recurrence || '') ? 'selected' : ''}>${v}</option>`).join('')}</select></div>` : ''}
+      ${!isNote ? `<div class="field"><label for="dPrio">Priorytet</label><select class="inp" id="dPrio">${PRIOS.map(([k, l]) => `<option value="${k}" ${k === (it.priority || 0) ? 'selected' : ''}>${l}</option>`).join('')}</select></div>` : ''}
       ${!isNote ? `<div class="field"><label for="dStatus">Status</label><select class="inp" id="dStatus">${STATUS.map(([k, l]) => `<option value="${k}" ${k === Store.statusOf(it) ? 'selected' : ''}>${l}</option>`).join('')}</select></div>` : ''}
       <div class="field"><label for="dTag">Tagi</label>
         <div class="tag-edit">${(it.tags || []).map(t => `<span class="tag" style="--th:${U.tagHue(t)}">#${esc(t)}<button data-f="untag" data-v="${esc(t)}" aria-label="Usuń tag ${esc(t)}">×</button></span>`).join('')}
@@ -818,6 +938,7 @@ function bindDetail() {
       case 'dRec': detailPatch({ recurrence: e.target.value }, false); break;
       case 'dList': detailPatch({ listId: e.target.value }, false); break;
       case 'dStatus': Store.setStatus(it.id, e.target.value); renderDetail(); break;
+      case 'dPrio': detailPatch({ priority: +e.target.value }, false); break;
       case 'dTag': addTag(e.target.value); break;
     }
   });
@@ -874,6 +995,7 @@ function qaPreview() {
   if (p.duration) c.push(`${ic('dur')}${U.fmtDur(p.duration)}`);
   if (p.recurrence) c.push(`${ic('repeat')}${U.REC_LABELS[p.recurrence]}`);
   if (p.starred) c.push(`${ic('star')}ważne`);
+  if (p.priority) c.push(`${ic('flag')}${PRIO_NAME[p.priority].toLowerCase()}`);
   if (p.listId) c.push(esc(listName(p.listId)));
   for (const t of p.tags) c.push('#' + esc(t));
   el.innerHTML = c.map(x => `<span class="chip">${x.replace(/class="i /g, 'style="width:12px;height:12px" class="i ')}</span>`).join('');
@@ -891,7 +1013,7 @@ function quickAdd(e) {
     if (p.listId) data.listId = p.listId;
   } else {
     const p = U.parseQuick(text, Store.lists());
-    data = { type: 'task', tags: p.tags, title: p.title, due: p.due, time: p.time, duration: p.duration, starred: p.starred, recurrence: p.recurrence };
+    data = { type: 'task', tags: p.tags, priority: p.priority, title: p.title, due: p.due, time: p.time, duration: p.duration, starred: p.starred, recurrence: p.recurrence };
     if (p.listId) data.listId = p.listId;
     if (!data.due && (ui.view === 'today' || ui.view === 'calendar') && !ui.search) data.due = U.todayStr();
     if (ui.view === 'starred') data.starred = true;
@@ -1253,6 +1375,7 @@ function exportText(listId) {
       if (it.duration) meta.push(U.fmtDur(it.duration));
       if (it.recurrence) meta.push(U.REC_LABELS[it.recurrence].toLowerCase());
       if (it.status === 'doing') meta.push('w toku');
+      if (it.priority) meta.push('priorytet: ' + PRIO_NAME[it.priority].toLowerCase());
       if (it.starred) meta.push('ważne');
       if ((it.tags || []).length) meta.push(it.tags.map(t => '#' + t).join(' '));
       out.push(`[ ] ${it.title || '(bez tytułu)'}${meta.length ? '  —  ' + meta.join(', ') : ''}`);
@@ -1302,6 +1425,7 @@ function bindView() {
     if (act) {
       e.stopPropagation();
       if (act.dataset.act === 'showdone') { ui.showDone = !ui.showDone; render(); return; }
+      if (act.dataset.act === 'sortreset') { setViewOpts({ sort: 'auto', group: 'auto' }); return; }
       const id = act.closest('[data-id]').dataset.id;
       const it = Store.get(id);
       if (act.dataset.act === 'toggle') {

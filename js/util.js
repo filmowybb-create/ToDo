@@ -26,6 +26,13 @@ const U = (() => {
     return dateStr(d);
   }
   const diffDays = (a, b) => Math.round((parseDate(b) - parseDate(a)) / 86400000);
+  /** Numer tygodnia ISO (poniedziałek–niedziela) i jego rok. */
+  function isoWeek(s) {
+    const d = parseDate(s); d.setDate(d.getDate() - ((d.getDay() + 6) % 7) + 3); // czwartek tego tygodnia
+    const year = d.getFullYear(), jan4 = new Date(year, 0, 4);
+    const week = 1 + Math.round(((d - jan4) / 86400000 - 3 + ((jan4.getDay() + 6) % 7)) / 7);
+    return { year, week };
+  }
   /** Poniedziałek tygodnia, w którym jest data. */
   function weekStart(s) { const d = parseDate(s); const wd = (d.getDay() + 6) % 7; d.setDate(d.getDate() - wd); return dateStr(d); }
 
@@ -115,7 +122,7 @@ const U = (() => {
     [/^(śr|sr|środ[aęy]|srod[aey])$/, 3], [/^(czw|cz|czwart(ek|ku))$/, 4], [/^(pt|pi[aą]t(ek|ku)?)$/, 5], [/^(sob|sb|sobot[aęy])$/, 6],
   ];
   function parseQuick(text, lists = []) {
-    const out = { type: 'task', tags: [], title: '', due: null, time: null, duration: null, starred: false, recurrence: '', listId: null };
+    const out = { type: 'task', tags: [], priority: 0, title: '', due: null, time: null, duration: null, starred: false, recurrence: '', listId: null };
     let s = ' ' + text.trim() + ' ';
     const take = (re, fn) => { s = s.replace(re, (...a) => { fn(...a); return ' '; }); };
 
@@ -127,6 +134,7 @@ const U = (() => {
     take(/\s(co\s+miesi[aą]c)(?=\s)/i, () => out.recurrence = 'monthly');
     take(/\s(co\s+rok)(?=\s)/i, () => out.recurrence = 'yearly');
     take(/\s!(?=\s)/, () => out.starred = true);
+    take(/\s[pP]([123])(?=\s)/, (_, n) => out.priority = 4 - +n); // p1 = wysoki, p2 = średni, p3 = niski
     take(/\s#([\p{L}\d_-]+)(?=\s)/gu, (_, name) => {
       const l = lists.find(l => l.name.toLowerCase() === name.toLowerCase());
       if (l && !out.listId) out.listId = l.id;
@@ -177,6 +185,6 @@ const U = (() => {
   }
   function debounce(fn, ms) { let t; return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); }; }
 
-  return { remindTime, hasReminder, toLocalInput, normTag, tagHue, uid, pad, dateStr, todayStr, parseDate, addDays, addMonths, diffDays, weekStart, fmtDate, fmtDur, parseDur, timeToMin, minToTime, startOf, nextDue, REC_LABELS, parseQuick, esc, linkify, debounce, cap, DAYS, DAYS_SHORT, MONTHS, MONTHS_NOM };
+  return { isoWeek, remindTime, hasReminder, toLocalInput, normTag, tagHue, uid, pad, dateStr, todayStr, parseDate, addDays, addMonths, diffDays, weekStart, fmtDate, fmtDur, parseDur, timeToMin, minToTime, startOf, nextDue, REC_LABELS, parseQuick, esc, linkify, debounce, cap, DAYS, DAYS_SHORT, MONTHS, MONTHS_NOM };
 })();
 if (typeof module !== 'undefined') module.exports = U;
