@@ -19,10 +19,10 @@ const G = (() => {
     token = { access, exp: Date.now() + (expiresIn - 60) * 1000 };
     localStorage.setItem('zadania-token', JSON.stringify(token));
   }
-  async function serverCall(path, body, method = 'POST') {
+  async function serverCall(path, body, method = 'POST', keepalive = false) {
     if (!server()) throw new Error('Brak adresu serwera w ustawieniach');
     let r;
-    try { r = await fetch(server() + path, { method, headers: { 'Content-Type': 'application/json' }, body: body ? JSON.stringify(body) : undefined }); }
+    try { r = await fetch(server() + path, { method, keepalive, headers: { 'Content-Type': 'application/json' }, body: body ? JSON.stringify(body) : undefined }); }
     catch (_) { const e = new Error('Serwer jest nieosiągalny (brak internetu?)'); e.offline = true; throw e; }
     const data = await r.json().catch(() => ({}));
     if (!r.ok) { const e = new Error(data.error || ('Serwer: ' + r.status)); e.status = r.status; e.data = data; throw e; }

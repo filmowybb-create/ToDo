@@ -1089,7 +1089,7 @@ const scheduleSync = U.debounce(() => { if (Store.settings.googleOn && G.canAuth
    ================================================================= */
 const pushOnHere = () => localStorage.getItem('zadania-push') === '1';
 /** Wysyła na serwer listę nadchodzących przypomnień (tylko gdy się zmieniła). */
-async function uploadReminders(force) {
+async function uploadReminders(force, keepalive = false) {
   if (!G.hasSession() || !navigator.onLine) return;
   const now = Date.now(), list = [];
   for (const it of tasks()) {
@@ -1104,11 +1104,11 @@ async function uploadReminders(force) {
   const sig = JSON.stringify(list);
   if (!force && localStorage.getItem('zadania-rem-sig') === sig) return;
   try {
-    await G.serverCall('/reminders', { session: G.session, reminders: list }, 'PUT');
+    await G.serverCall('/reminders', { session: G.session, reminders: list }, 'PUT', keepalive);
     localStorage.setItem('zadania-rem-sig', sig);
   } catch (e) { console.warn('Nie wysłano przypomnień na serwer', e); }
 }
-const scheduleUpload = U.debounce(() => uploadReminders(), 4000);
+const scheduleUpload = U.debounce(() => uploadReminders(), 1200);
 
 function b64ToU8(s) { s = s.replace(/-/g, '+').replace(/_/g, '/'); const raw = atob(s + '==='.slice((s.length + 3) % 4)); return Uint8Array.from(raw, c => c.charCodeAt(0)); }
 const deviceLabel = () => /Android/i.test(navigator.userAgent) ? 'Android' : /Windows/i.test(navigator.userAgent) ? 'Windows' : /iPhone|iPad/i.test(navigator.userAgent) ? 'iOS' : 'Inne';
@@ -1326,10 +1326,13 @@ function bindGlobal() {
     if (ui.view === 'calendar' && !ui.search && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) { e.preventDefault(); calNav(e.key === 'ArrowRight' ? 'next' : 'prev'); }
   });
   addEventListener('popstate', () => { if (ui.sel) closeDetail(true); });
+  addEventListener('pagehide', () => uploadReminders(false, true));
   addEventListener('online', () => syncNow(false));
   addEventListener('offline', () => Store.settings.googleOn && setSync('offline'));
   let lastPushCheck = 0;
   document.addEventListener('visibilitychange', () => {
+    // przy zamykaniu/przełączaniu aplikacji od razu wysyłamy przypomnienia, żeby nic nie utknęło na telefonie
+    if (document.visibilityState === 'hidden') { uploadReminders(false, true); return; }
     if (document.visibilityState !== 'visible') return;
     syncNow(false); checkReminders(); render();
     if (Date.now() - lastPushCheck > 10 * 60000) { lastPushCheck = Date.now(); refreshPush(); }
