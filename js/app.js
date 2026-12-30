@@ -175,6 +175,11 @@ function renderSyncStatus() {
   el.title = s.msg || 'Synchronizuj teraz';
   el.innerHTML = `<span class="led"></span><span>${txt}</span>`;
   const b = $('#banner');
+  if (S.googleOn && s.status === 'err' && /^Brakuje zgody/.test(s.msg)) {
+    b.innerHTML = `<div class="banner" style="background:color-mix(in srgb, var(--danger) 12%, var(--panel))">${ic('google', 'fill')}<span>${esc(s.msg)}</span><button class="btn primary" id="rescope">Połącz ponownie</button></div>`;
+    $('#rescope').onclick = () => { G.signOut(); syncNow(true); };
+    return;
+  }
   b.innerHTML = S.googleOn && s.status === 'auth'
     ? `<div class="banner">${ic('google', 'fill')}<span>Sesja Google wygasła – dotknij dowolnego miejsca, żeby odnowić. Zmiany są zapisane lokalnie.</span><button class="btn primary" id="reauth">Połącz</button></div>` : '';
   if (b.firstChild) $('#reauth').onclick = () => syncNow(true);

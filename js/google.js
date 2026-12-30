@@ -38,6 +38,24 @@ const G = (() => {
     return refreshing;
   }
 
+  const SCOPE_NAMES = {
+    'https://www.googleapis.com/auth/calendar': 'Kalendarz Google',
+    'https://www.googleapis.com/auth/drive.appdata': 'Dysk Google (dane konfiguracji aplikacji)',
+  };
+  const scopeError = missing => {
+    const e = new Error(`Brakuje zgody na: ${missing.map(m => SCOPE_NAMES[m] || m).join(', ')}. Połącz ponownie i na ekranie Google zaznacz wszystkie pola.`);
+    e.scopes = true; return e;
+  };
+  /** Sprawdza, czy token ma wszystkie potrzebne uprawnienia (gdy Google pozwala odznaczyć część zgód). */
+  async function missingScopes(access) {
+    try {
+      const r = await fetch('https://www.googleapis.com/oauth2/v3/tokeninfo?access_token=' + encodeURIComponent(access));
+      if (!r.ok) return [];
+      const have = ((await r.json()).scope || '').split(/\s+/);
+      return SCOPES.split(' ').filter(sc => !have.includes(sc));
+    } catch (_) { return []; }
+  }
+
   class NeedAuth extends Error { constructor() { super('Wymagane ponowne połączenie z Google'); this.needAuth = true; } }
 
   function loadGis() {
@@ -62,6 +80,11 @@ const G = (() => {
       callback: resp => {
         const p = pending; pending = null;
         if (resp.error) return p && p.rej(new Error(resp.error_description || resp.error));
+        const need = SCOPES.split(' ');
+        if (google.accounts.oauth2.hasGrantedAllScopes && !google.accounts.oauth2.hasGrantedAllScopes(resp, ...need)) {
+          const miss = need.filter(sc => !google.accounts.oauth2.hasGrantedAnyScope(resp, sc));
+          return p && p.rej(scopeError(miss));
+        }
         token = { access: resp.access_token, exp: Date.now() + (resp.expires_in - 60) * 1000 };
         localStorage.setItem('zadania-token', JSON.stringify(token));
         p && p.res(token.access);
@@ -78,6 +101,11 @@ const G = (() => {
         if (resp.error) return p.rej(new Error(resp.error_description || resp.error));
         try {
           const d = await serverCall('/auth/code', { code: resp.code });
+          const miss = await missingScopes(d.access_token);
+          if (miss.length) {
+            serverCall('/auth/logout', { session: d.session }).catch(() => { });
+            return p.rej(scopeError(miss));
+          }
           setSession(d.session); setToken(d.access_token, d.expires_in);
           if (d.email) Store.setSettings({ googleEmail: d.email });
           p.res(token.access);
@@ -143,6 +171,10 @@ const G = (() => {
     if (!r.ok && !(opts.okStatus || []).includes(r.status)) {
       let msg = r.status + '';
       try { const j = await r.json(); msg = (j.error && j.error.message) || msg; } catch (_) { }
+      if (r.status === 403 && /insufficient.*scope/i.test(msg)) {
+        const miss = token ? await missingScopes(token.access) : [];
+        throw scopeError(miss.length ? miss : SCOPES.split(' '));
+      }
       const e = new Error('Google: ' + msg); e.status = r.status; throw e;
     }
     if (r.status === 204) return null;
