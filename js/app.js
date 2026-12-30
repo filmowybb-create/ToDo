@@ -180,6 +180,12 @@ function renderSyncStatus() {
     $('#rescope').onclick = () => { G.signOut(); syncNow(true); };
     return;
   }
+  if (S.googleOn && s.status === 'ok' && G.server() && !G.hasSession() && !sessionStorage.getItem('zadania-nolong')) {
+    b.innerHTML = `<div class="banner">${ic('bell')}<span>To urządzenie nie jest zalogowane na stałe, więc przypomnienia dodane tutaj nie trafią na serwer powiadomień.</span><button class="btn primary" id="longLogin">Zaloguj na stałe</button><button class="icon-btn" id="longLater" aria-label="Później">${ic('x')}</button></div>`;
+    $('#longLogin').onclick = async () => { try { await G.loginServer(); toast('Zalogowano na stałe'); await syncNow(false); uploadReminders(true); } catch (e) { toast(e.message, null, null, 7000); } renderSyncStatus(); };
+    $('#longLater').onclick = () => { sessionStorage.setItem('zadania-nolong', '1'); renderSyncStatus(); };
+    return;
+  }
   b.innerHTML = S.googleOn && s.status === 'auth'
     ? `<div class="banner">${ic('google', 'fill')}<span>Sesja Google wygasła – dotknij dowolnego miejsca, żeby odnowić. Zmiany są zapisane lokalnie.</span><button class="btn primary" id="reauth">Połącz</button></div>` : '';
   if (b.firstChild) $('#reauth').onclick = () => syncNow(true);
@@ -958,7 +964,15 @@ function openSettings() {
           return;
         }
         const on = pushOnHere() && 'Notification' in self && Notification.permission === 'granted';
-        box.innerHTML = `<p class="hint">Serwer działa ✓ · zalogowano na stałe${S2.googleEmail ? ' jako <b>' + esc(S2.googleEmail) + '</b>' : ''} · urządzeń z powiadomieniami: ${health.devices}</p>
+        let reg = null;
+        try { const sw = await navigator.serviceWorker.ready; const sub = await sw.pushManager.getSubscription(); if (sub) reg = (await G.serverCall('/push/status', { endpoint: sub.endpoint })).registered; } catch (_) { }
+        const fmtT = t => t ? new Date(t).toLocaleString('pl-PL', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : '–';
+        const warn = [];
+        if (!health.version) warn.push('Serwer ma starą wersję kodu – wklej w Cloudflare aktualny <code>server/worker.js</code>.');
+        else if (!health.cronOk) warn.push(`Serwer nie sprawdza przypomnień (ostatnio: ${fmtT(health.lastCron)}). W Cloudflare dodaj <b>Settings → Trigger Events → Cron Triggers → Every minute</b>.`);
+        if (on && reg === false) warn.push('To urządzenie nie jest zapisane na serwerze – odznacz i zaznacz ponownie „Powiadomienia push”.');
+        box.innerHTML = `<p class="hint">Serwer działa ✓ · zalogowano na stałe${S2.googleEmail ? ' jako <b>' + esc(S2.googleEmail) + '</b>' : ''} · urządzeń z powiadomieniami: ${health.devices}${health.version ? ` · przypomnień w kolejce: ${health.pendingReminders}${health.nextReminder ? ' (najbliższe ' + fmtT(health.nextReminder) + ')' : ''}` : ''}</p>
+          ${warn.map(w => `<p class="hint" style="color:var(--danger)">⚠ ${w}</p>`).join('')}
           <label class="inline-check"><input type="checkbox" id="sPushDev" ${on ? 'checked' : ''}> Powiadomienia push na tym urządzeniu</label>
           <label class="inline-check" style="margin-top:6px"><input type="checkbox" id="sCalRem" ${S2.calReminders !== false ? 'checked' : ''}> Przypomnienia także z Kalendarza Google (odznacz, żeby nie dostawać ich podwójnie)</label>
           <div style="display:flex;gap:8px;margin-top:10px;flex-wrap:wrap"><button class="btn" id="sPushTest" ${on ? '' : 'disabled'}>${ic('bell')}Wyślij powiadomienie testowe</button></div>`;
@@ -1314,7 +1328,12 @@ function bindGlobal() {
   addEventListener('popstate', () => { if (ui.sel) closeDetail(true); });
   addEventListener('online', () => syncNow(false));
   addEventListener('offline', () => Store.settings.googleOn && setSync('offline'));
-  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') { syncNow(false); checkReminders(); render(); } });
+  let lastPushCheck = 0;
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState !== 'visible') return;
+    syncNow(false); checkReminders(); render();
+    if (Date.now() - lastPushCheck > 10 * 60000) { lastPushCheck = Date.now(); refreshPush(); }
+  });
   let lastW = isMobile();
   addEventListener('resize', U.debounce(() => { if (isMobile() !== lastW) { lastW = isMobile(); render(); } }, 200));
 }

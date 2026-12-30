@@ -139,14 +139,25 @@ async function vapidAuth(env, endpoint) {
   return `vapid t=${unsigned}.${b64u(sig)}, k=${pub}`;
 }
 
+async function getCfg(env, k, def) { const r = await env.DB.prepare('SELECT v FROM config WHERE k = ?').bind(k).first(); try { return r ? JSON.parse(r.v) : def; } catch (_) { return def; } }
+const setCfg = (env, k, v) => env.DB.prepare('INSERT INTO config (k, v) VALUES (?, ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v').bind(k, JSON.stringify(v));
+/** Dziennik ostatnich wysyłek – widoczny w /health, pomaga znaleźć przyczynę problemów. */
+async function logPush(env, entry) {
+  const log = await getCfg(env, 'pushlog', []);
+  log.unshift({ t: Date.now(), ...entry });
+  await setCfg(env, 'pushlog', log.slice(0, 15)).run();
+}
+
 /** Wysyła pusty push (sygnał). Zwraca false, jeśli subskrypcja jest już nieważna. */
-async function sendPush(env, endpoint) {
+async function sendPush(env, endpoint, why) {
   const r = await fetch(endpoint, {
     method: 'POST',
     headers: { Authorization: await vapidAuth(env, endpoint), TTL: '7200', Urgency: 'high', 'Content-Length': '0' },
   });
+  const text = r.ok ? '' : (await r.text().catch(() => '')).slice(0, 160);
+  await logPush(env, { why, status: r.status, host: new URL(endpoint).host, dev: endpoint.slice(-8), ...(text ? { err: text } : {}) }).catch(() => { });
   if (r.status === 404 || r.status === 410) return false;
-  if (!r.ok) console.warn('Push', r.status, await r.text().catch(() => ''));
+  if (!r.ok) console.warn('Push', r.status, text);
   return true;
 }
 
@@ -158,7 +169,7 @@ async function dropSub(env, endpoint) {
 }
 
 /** Dodaje powiadomienia do kolejek urządzeń i wysyła sygnały push. */
-async function deliver(env, messages) {
+async function deliver(env, messages, why = 'reminder') {
   const { results: subs } = await env.DB.prepare('SELECT endpoint FROM subs').all();
   if (!subs.length || !messages.length) return 0;
   const now = Date.now();
@@ -168,7 +179,7 @@ async function deliver(env, messages) {
   await env.DB.batch(stmts);
   let sent = 0;
   for (const s of subs) {
-    try { if (await sendPush(env, s.endpoint)) sent++; else await dropSub(env, s.endpoint); }
+    try { if (await sendPush(env, s.endpoint, why)) sent++; else await dropSub(env, s.endpoint); }
     catch (e) { console.warn('Push nie wysłany', e); }
   }
   return sent;
@@ -194,8 +205,14 @@ async function pushUnsubscribe(req, env) {
 async function pushTest(req, env) {
   const { session: sid } = await readJson(req);
   await session(env, sid);
-  const n = await deliver(env, [{ title: 'Zadania – test', body: 'Powiadomienia działają 🎉', tag: 'test-' + Date.now() }]);
+  const n = await deliver(env, [{ title: 'Zadania – test', body: 'Powiadomienia działają 🎉', tag: 'test-' + Date.now() }], 'test');
   return json(req, { devices: n });
+}
+/** Czy to urządzenie jest zapisane do powiadomień. */
+async function pushStatus(req, env) {
+  const { endpoint } = await readJson(req);
+  const row = endpoint ? await env.DB.prepare('SELECT label, created FROM subs WHERE endpoint = ?').bind(endpoint).first() : null;
+  return json(req, { registered: !!row });
 }
 /** Service worker pobiera tu treść powiadomień dla swojego urządzenia (adres subskrypcji jest tajny). */
 async function pushPending(req, env) {
@@ -231,10 +248,14 @@ async function tick(env) {
   await ensureSchema(env);
   const now = Date.now();
   const { results } = await env.DB.prepare('SELECT * FROM reminders WHERE sent = 0 AND at <= ? AND at > ? ORDER BY at').bind(now, now - 30 * 60e3).all();
-  if (results.length) {
+  const subs = await env.DB.prepare('SELECT COUNT(*) AS n FROM subs').first();
+  let sent = 0;
+  // bez zapisanych urządzeń nie oznaczamy przypomnień jako wysłanych – poczekają (do 30 min), aż telefon się zapisze
+  if (results.length && subs.n) {
     await env.DB.batch(results.map(r => env.DB.prepare('UPDATE reminders SET sent = 1 WHERE k = ?').bind(r.k)));
-    await deliver(env, results.map(r => ({ title: r.title, body: r.body, item: r.item, tag: r.k })));
+    sent = await deliver(env, results.map(r => ({ title: r.title, body: r.body, item: r.item, tag: r.k })));
   }
+  await setCfg(env, 'tick', { t: now, due: results.length, devices: subs.n, sent }).run();
   // sprzątanie raz na godzinę
   if (new Date(now).getUTCMinutes() === 0) {
     await env.DB.batch([
@@ -256,6 +277,7 @@ const ROUTES = {
   'POST /push/unsubscribe': pushUnsubscribe,
   'POST /push/test': pushTest,
   'POST /push/pending': pushPending,
+  'POST /push/status': pushStatus,
   'PUT /reminders': putReminders,
 };
 
@@ -266,8 +288,16 @@ export default {
     if (url.pathname === '/' || url.pathname === '/health') {
       try { await ensureSchema(env); } catch (e) { return json(req, { ok: false, error: 'Baza D1 nie jest podpięta jako DB: ' + e.message }, 500); }
       const subs = await env.DB.prepare('SELECT COUNT(*) AS n FROM subs').first();
-      const rem = await env.DB.prepare('SELECT COUNT(*) AS n FROM reminders WHERE sent = 0').first();
-      return json(req, { ok: true, app: 'Zadania', secret: !!env.GOOGLE_CLIENT_SECRET, devices: subs.n, pendingReminders: rem.n });
+      const rem = await env.DB.prepare('SELECT COUNT(*) AS n, MIN(at) AS next FROM reminders WHERE sent = 0 AND at > ?').bind(Date.now() - 30 * 60e3).first();
+      const sentRecent = await env.DB.prepare('SELECT COUNT(*) AS n FROM reminders WHERE sent = 1').first();
+      const tick = await getCfg(env, 'tick', null);
+      const iso = t => t ? new Date(t).toISOString() : null;
+      return json(req, {
+        ok: true, app: 'Zadania', version: 2, secret: !!env.GOOGLE_CLIENT_SECRET, devices: subs.n,
+        pendingReminders: rem.n, nextReminder: iso(rem.next), sentReminders: sentRecent.n,
+        lastCron: tick ? iso(tick.t) : null, cronOk: !!(tick && Date.now() - tick.t < 3 * 60e3),
+        pushLog: (await getCfg(env, 'pushlog', [])).map(e => ({ ...e, t: iso(e.t) })),
+      });
     }
     const handler = ROUTES[`${req.method} ${url.pathname}`];
     if (!handler) return json(req, { error: 'Nie ma takiej ścieżki' }, 404);
